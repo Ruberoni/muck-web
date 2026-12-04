@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { INVENTORY_SIZE, SLOT_COUNT, type ItemId } from '../sim/inventory'
-import { stepActions, type KeyStep } from './actions'
+import { interactActions, stepActions, type KeyStep } from './actions'
 import { CLICK, RIGHT_CLICK, withCtrl } from './input'
 
 const slots = (items: Partial<Record<number, ItemId>> = {}) => Array.from({ length: SLOT_COUNT }, (_, i) => items[i] ?? null)
@@ -54,16 +54,28 @@ describe('teclas a acciones', () => {
     expect(stepActions([out], { ...k, slots: inHand }).actions).toEqual([out, { kind: 'swing' }])
   })
 
-  it('F o el clic derecho comen', () => {
+  it('F come; el clic derecho ya no come por su cuenta', () => {
     expect(step(['KeyF']).actions).toEqual([{ kind: 'eat' }])
-    expect(step([RIGHT_CLICK]).actions).toEqual([{ kind: 'eat' }])
+    expect(step([RIGHT_CLICK]).actions).toEqual([])
   })
 
-  it('con escudo, el clic derecho bloquea en vez de comer, salvo con comida en la mano; F come igual', () => {
-    expect(step([RIGHT_CLICK], { shield: true }).actions).toEqual([])
-    expect(step([RIGHT_CLICK], { shield: true, slots: slots({ 0: 'wood_sword' }) }).actions).toEqual([])
-    expect(step([RIGHT_CLICK], { shield: true, slots: slots({ 0: 'cooked_meat' }) }).actions).toEqual([{ kind: 'eat' }])
-    expect(step(['KeyF'], { shield: true }).actions).toEqual([{ kind: 'eat' }])
+  it('interactuar reparte el clic derecho entre recoger/usar, bloquear y comer', () => {
+    const base = { held: true, pressed: true, harvest: false, usable: false, station: false, shield: false, food: false }
+    expect(interactActions(base)).toEqual({ use: true, block: false, eat: false })
+    // Recoger y usar ganan al escudo y a la comida.
+    for (const extra of [{ harvest: true }, { usable: true }, { station: true }])
+      expect(interactActions({ ...base, ...extra, shield: true, food: true })).toEqual({ use: true, block: false, eat: false })
+    // Nada delante: el escudo bloquea; con comida en la mano gana comer (aunque haya escudo).
+    expect(interactActions({ ...base, shield: true })).toEqual({ use: true, block: true, eat: false })
+    expect(interactActions({ ...base, shield: true, food: true })).toEqual({ use: true, block: false, eat: true })
+    expect(interactActions({ ...base, food: true })).toEqual({ use: true, block: false, eat: true })
+    // Comer solo al pulsar, no manteniendo.
+    expect(interactActions({ ...base, pressed: false, food: true })).toEqual({ use: true, block: false, eat: false })
+    // Una pulsación suelta (clic muy rápido) sigue usando/recogiendo, pero no bloquea.
+    expect(interactActions({ ...base, held: false, shield: true })).toEqual({ use: true, block: false, eat: false })
+    expect(interactActions({ ...base, held: false, pressed: false })).toEqual({ use: false, block: false, eat: false })
+    // Abrir la estación consume la pulsación: no se manda además el uso.
+    expect(interactActions({ ...base, station: true, openedStation: true })).toEqual({ use: false, block: false, eat: false })
   })
 
   it('Q tira uno de la casilla elegida y Ctrl + Q la pila; con la mano vacía no hace nada', () => {
@@ -74,9 +86,10 @@ describe('teclas a acciones', () => {
     expect(step(['KeyQ'], { slots: wood }).actions).toEqual([])
   })
 
-  it('Tab o E piden la pantalla de inventario en las casillas', () => {
+  it('Tab o C piden la pantalla de inventario; E ya no abre nada', () => {
     expect(step(['Tab'])).toEqual({ actions: [], inventory: 'slots' })
-    expect(step(['KeyE'])).toEqual({ actions: [], inventory: 'slots' })
+    expect(step(['KeyC'])).toEqual({ actions: [], inventory: 'recipes' })
+    expect(step(['KeyE'])).toEqual({ actions: [], inventory: null })
     expect(step(['KeyQ']).inventory).toBe(null)
   })
 })

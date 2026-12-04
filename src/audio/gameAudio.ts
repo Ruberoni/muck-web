@@ -5,7 +5,7 @@ import type { ItemId } from '../sim/inventory'
 import type { ProjectileEnd, ProjectileKind } from '../sim/projectiles'
 import type { PropKind } from '../sim/props'
 import { canDamage } from '../sim/tiers'
-import type { SoundLoop, SoundName, SoundOut } from './sound'
+import type { SoundLoop, SoundName, SoundOut, HitTexture } from './sound'
 import { spatialize } from './sound'
 
 /** Metros recorridos entre dos pasos: al correr suenan más seguidos sin tocar nada. */
@@ -20,6 +20,23 @@ const GROWL_RANDOM_INTERVAL = 4
 const IMPACT: Record<PropFamily, SoundName> = { tree: 'hitWood', rock: 'hitStone', bush: 'hitBush', herb: 'hitBush' }
 const BREAK: Record<PropFamily, SoundName> = { tree: 'breakWood', rock: 'breakStone', bush: 'breakWood', herb: 'breakWood' }
 const breakOf = (kind: PropKind) => BREAK[PROP_DEFS[kind].family]
+/** El matiz del golpe según de qué esté hecho el enemigo (los de carne no llevan). */
+const ENEMY_HIT_TEXTURE: Partial<Record<EnemyType, HitTexture>> = { golem: 'rock', thrower: 'rock', guardian: 'rock', colossus: 'crystal', spirit: 'wood' }
+/** Un golpe secundario del barrido suena más bajo que el apuntado, y los matices de eficacia, por encima pero flojos. */
+const ENEMY_HIT_SECONDARY_GAIN = 0.5
+const ENEMY_HIT_MATIZ_GAIN = 0.7
+/** Lo que necesita el sonido de un enemigo: su tipo y su apariencia (para el tamaño). */
+export interface EnemySoundInfo {
+  type: EnemyType
+  look?: MobLook
+}
+
+/** Un golpe: qué suena y, si va a un enemigo, con qué peso y textura. */
+interface StrikeSound {
+  name: SoundName
+  weight?: number
+  texture?: HitTexture
+}
 
 /** Hasta dónde se oye lo que hacen los demás (§8 del plan): golpes y roturas, colocar estructuras, daño, pasos y lo demás. */
 export const REMOTE_HEARING = { hit: 30, place: 25, hurt: 20, step: 15, other: 15 } as const
@@ -225,13 +242,18 @@ export class GameAudio {
    * Sonidos de los eventos de un paso, tal como los oye el jugador `me`. Un golpe suena según lo que
    * golpea; si lo rompe o lo mata, solo suena la rotura o la muerte (que llegan en su propio evento).
    */
-  events(list: readonly SimEvent[], me: PlayerId, propKind: (id: number) => PropKind) {
+  events(list: readonly SimEvent[], me: PlayerId, propKind: (id: number) => PropKind, enemyInfo?: (id: number) => EnemySoundInfo | undefined) {
     const s = this.sound
     // Recoger varias piezas en el mismo paso suena una sola vez, y fabricar varias (Mayúsculas + clic), también.
     let collected = false
     const crafted = new Set<number>()
     // Los charcos de lava salen juntos: suenan una vez.
     let pools = false
+    // El enemigo apuntado ya suena con el golpe principal: los `enemyHit` del mismo paso son los del barrido.
+    const aimed = new Set<number>()
+    for (const e of list) if (e.type === 'playerStrike' && e.id === me && e.target?.kind === 'enemy') aimed.add(e.target.id)
+    // Del barrido, como mucho un golpe más: el del enemigo más grande.
+    let secondary: { weight: number; texture?: HitTexture } | null = null
     for (const e of list) {
       switch (e.type) {
         case 'playerSwing':
@@ -239,7 +261,7 @@ export class GameAudio {
           if (e.id === me) this.sound.play('swing')
           break
         case 'playerStrike':
-          if (e.id === me && e.target) this.swing(e.item, e.target, list, propKind)
+          if (e.id === me && e.target) this.swing(e.item, e.target, list, propKind, enemyInfo)
           break
         case 'propDestroyed':
           s.play(breakOf(propKind(e.id)))
@@ -248,7 +270,13 @@ export class GameAudio {
           s.play('enemyDeath')
           break
         case 'enemyHit':
-          if (e.by === me && e.efficacy !== 'normal') s.play(e.efficacy === 'effective' ? 'hitEffective' : 'hitResisted')
+          // Eficaz o resistido es un matiz encima del golpe, no otro golpe.
+          if (e.by === me && e.efficacy !== 'normal') s.play(e.efficacy === 'effective' ? 'hitEffective' : 'hitResisted', { gain: ENEMY_HIT_MATIZ_GAIN })
+          if (e.by === me && !aimed.has(e.id)) {
+            const info = enemyInfo?.(e.id)
+            const weight = info ? enemyScale(info.type, info.look ?? 0) : 0
+            if (!secondary || weight > secondary.weight) secondary = { weight, texture: info ? ENEMY_HIT_TEXTURE[info.type] : undefined }
+          }
           break
         case 'enemyCharge':
           if (e.state === 'crouch') s.play('roar')
@@ -321,6 +349,7 @@ export class GameAudio {
           break
       }
     }
+    if (secondary) s.play('enemyHit', { gain: ENEMY_HIT_SECONDARY_GAIN, weight: secondary.weight || undefined, texture: secondary.texture })
   }
 
   /**
@@ -388,13 +417,15 @@ export class GameAudio {
    * Sonidos de lo que hacen los demás (eventos ya en el tick de render), en su sitio: `locate` dice dónde pasa
    * cada evento (null: no se sabe, no suena). Lo que solo le importa a quien lo hace (recoger, bayas) no suena.
    */
-  remote(list: readonly SimEvent[], listener: Listener, locate: (e: SimEvent) => Point | null, propKind: (id: number) => PropKind) {
-    const at = (e: SimEvent, distance: number, name: SoundName | null, minGain = 0, delay = 0) => {
-      const where = name && locate(e)
+  remote(list: readonly SimEvent[], listener: Listener, locate: (e: SimEvent) => Point | null, propKind: (id: number) => PropKind, enemyInfo?: (id: number) => EnemySoundInfo | undefined) {
+    const at = (e: SimEvent, distance: number, hit: SoundName | StrikeSound | null, minGain = 0, delay = 0) => {
+      if (!hit) return
+      const sound = typeof hit === 'string' ? { name: hit } : hit
+      const where = locate(e)
       if (!where) return
       const { gain, pan } = spatialize(where.x - listener.x, where.z - listener.z, listener.yaw, distance)
       const g = Math.max(gain, minGain)
-      if (g > 0) this.sound.play(name, { gain: g, pan, ...(delay > 0 ? { delay } : {}) })
+      if (g > 0) this.sound.play(sound.name, { gain: g, pan, ...(delay > 0 ? { delay } : {}), ...(sound.weight !== undefined ? { weight: sound.weight } : {}), ...(sound.texture ? { texture: sound.texture } : {}) })
     }
     // Lo que fabrica cada uno en un mismo paso suena una vez, y los charcos de lava que salen juntos, también.
     const crafted = new Set<string>()
@@ -405,7 +436,7 @@ export class GameAudio {
           at(e, REMOTE_HEARING.hit, 'swing')
           break
         case 'playerStrike':
-          if (e.target) at(e, REMOTE_HEARING.hit, this.impact(e.item, e.target, list, propKind))
+          if (e.target) at(e, REMOTE_HEARING.hit, this.impact(e.item, e.target, list, propKind, enemyInfo))
           break
         case 'propDestroyed':
           at(e, REMOTE_HEARING.hit, breakOf(propKind(e.id)))
@@ -542,24 +573,27 @@ export class GameAudio {
   }
 
   /** Impacto de un golpe propio con `item`, o al aire si `target` es null. */
-  private swing(item: ItemId | null, target: TargetRef | null, list: readonly SimEvent[], propKind: (id: number) => PropKind) {
-    const name = this.impact(item, target, list, propKind)
-    if (name) this.sound.play(name)
+  private swing(item: ItemId | null, target: TargetRef | null, list: readonly SimEvent[], propKind: (id: number) => PropKind, enemyInfo?: (id: number) => EnemySoundInfo | undefined) {
+    const hit = this.impact(item, target, list, propKind, enemyInfo)
+    if (hit) this.sound.play(hit.name, { weight: hit.weight, texture: hit.texture })
   }
 
   /**
    * Lo que suena al golpear `target` con `item`: nada si en la misma lista lo rompe o lo mata (suena eso), y `clank`
    * si no se le puede hacer nada con eso (una roca a mano): el cliente lo decide solo, sin evento nuevo.
    */
-  private impact(item: ItemId | null, target: TargetRef | null, list: readonly SimEvent[], propKind: (id: number) => PropKind): SoundName | null {
-    if (!target) return 'swing'
+  private impact(item: ItemId | null, target: TargetRef | null, list: readonly SimEvent[], propKind: (id: number) => PropKind, enemyInfo?: (id: number) => EnemySoundInfo | undefined): StrikeSound | null {
+    if (!target) return { name: 'swing' }
     const killed = list.some(
       (e) => ((e.type === 'propDestroyed' && target.kind === 'prop') || (e.type === 'enemyDied' && target.kind === 'enemy')) && e.id === target.id,
     )
     if (killed) return null
-    if (target.kind === 'enemy') return 'enemyHit'
+    if (target.kind === 'enemy') {
+      const info = enemyInfo?.(target.id)
+      return { name: 'enemyHit', weight: info ? enemyScale(info.type, info.look ?? 0) : undefined, texture: info ? ENEMY_HIT_TEXTURE[info.type] : undefined }
+    }
     const kind = propKind(target.id)
-    return canDamage(item, kind) ? IMPACT[PROP_DEFS[kind].family] : 'clank'
+    return { name: canDamage(item, kind) ? IMPACT[PROP_DEFS[kind].family] : 'clank' }
   }
 
   private pickup() {

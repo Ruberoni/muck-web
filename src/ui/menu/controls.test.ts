@@ -9,7 +9,9 @@ describe('controlGroups', () => {
     const keys = groups.flatMap((g) => g.rows.map((r) => r.key))
     expect(keys).toContain('WASD')
     expect(keys).toContain('Mayús')
-    expect(keys).toContain('Tab / E')
+    expect(keys).toContain('Tab')
+    expect(keys).toContain('C')
+    expect(keys).toContain('R')
   })
 
   it('enseña las teclas reasignadas', () => {

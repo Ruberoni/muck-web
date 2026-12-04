@@ -466,6 +466,9 @@ writeFileSync(
     'Modelos de naturaleza: Simple Nature Pack, Stylized Nature MegaKit y Ultimate RPG Items Pack, de Quaternius',
     '(https://quaternius.com), CC0 1.0 Universal (dominio público). Convertidos con scripts/build-nature.mjs.',
     '',
+    'Césped: KayKit Forest Nature Pack, de Kay Lousberg (https://kaylousberg.com), CC0 1.0.',
+    'Convertido con scripts/build-grass.mjs a partir de los OBJ originales.',
+    '',
     ...licenses.map((path) => readFileSync(path, 'utf8')),
   ].join('\n'),
 )

@@ -21,8 +21,15 @@ export const holdsMouse = (state: GameState) => state === 'playing' || state ===
  */
 export const acceptsKeys = (state: GameState) => state === 'playing' || state === 'spectating'
 
-/** La mira: ni el espectador ni la pantalla de inventario apuntan a nada. */
-export const showsCrosshair = (state: GameState) => state !== 'spectating' && state !== 'inventory'
+/**
+ * La mira: ni el espectador ni la pantalla de inventario apuntan a nada, salvo que se esté mirando con `R` (modo
+ * cámara del inventario), en el que sí se ve la mira.
+ */
+export const showsCrosshair = (state: GameState, inventoryLook = false) =>
+  state !== 'spectating' && (state !== 'inventory' || inventoryLook)
+
+/** Estados en los que el ratón gira la cámara: jugando o con el inventario abierto en modo cámara (`R`). */
+export const rotatesCamera = (state: GameState, inventoryLook = false) => state === 'playing' || (state === 'inventory' && inventoryLook)
 
 /**
  * A qué estado se pasa al capturar o soltar el ratón; null si no cambia. Capturarlo es empezar, reanudar o cerrar

@@ -27,8 +27,9 @@ const BLEND_TIME = 0.12
 /**
  * Cómo se lleva cada cosa (espacio de cámara: -Z hacia delante). `rest` es el codo, fuera de la pantalla, desde donde
  * gira el golpe; `grip`, el puño, relativo al codo; `tilt`, cómo se inclina el objeto en el puño, y `twist`, cuánto se
- * gira sobre su mango (para verlo de frente). Las herramientas y espadas van grandes, con el mango saliendo por la
- * esquina de abajo a la derecha: la mano queda fuera del encuadre y parece que se agarra por el mango.
+ * gira sobre su mango (para verlo de frente). Las herramientas y espadas van cerca y apuntando al frente, de cara al
+ * jugador, con el mango saliendo por la esquina de abajo a la derecha: la mano queda fuera del encuadre y parece que se
+ * agarra por el mango.
  */
 interface Hold {
   rest: THREE.Vector3
@@ -38,16 +39,18 @@ interface Hold {
   twist: number
   scale: number
 }
-const TOOL_REST = new THREE.Vector3(0.43, -0.54, -0.3)
+const TOOL_REST = new THREE.Vector3(0.4, -0.48, -0.3)
 const TOOL_REST_ROTATION = new THREE.Euler(0.04, 0.1, 0)
 const TOOL_GRIP = new THREE.Vector3(0, 0, -0.34)
-const TOOL_TILT = new THREE.Euler(-0.45, 0, 0.27)
+const TOOL_TILT = new THREE.Euler(-0.75, 0.08, 0.18)
+/** Las herramientas giran 55° sobre su mango, hacia el otro lado, para enseñar la cara al jugador (la espada ya va de cara). */
+const TOOL_FACE_TURN = -(55 * Math.PI) / 180
 export const HOLDS: Record<WeaponClass, Hold> = {
-  // La hoja de cara: se ve ancha, no de canto.
-  sword: { rest: TOOL_REST, restRotation: TOOL_REST_ROTATION, grip: TOOL_GRIP, tilt: TOOL_TILT, twist: 0.12, scale: 1.45 },
-  // El filo hacia delante y al centro, en tres cuartos: se ve la cabeza entera y hacia dónde va a cortar.
-  axe: { rest: TOOL_REST, restRotation: TOOL_REST_ROTATION, grip: TOOL_GRIP, tilt: TOOL_TILT, twist: -0.6, scale: 1.4 },
-  pickaxe: { rest: TOOL_REST, restRotation: TOOL_REST_ROTATION, grip: TOOL_GRIP, tilt: TOOL_TILT, twist: -0.4, scale: 1.4 },
+  // La hoja de cara, apuntando al frente: se ve ancha, no de canto.
+  sword: { rest: TOOL_REST, restRotation: TOOL_REST_ROTATION, grip: TOOL_GRIP, tilt: TOOL_TILT, twist: 0.12, scale: 1.1 },
+  // La cabeza girada 55° sobre el mango: se ve de frente, con el filo hacia delante y al centro.
+  axe: { rest: TOOL_REST, restRotation: TOOL_REST_ROTATION, grip: TOOL_GRIP, tilt: TOOL_TILT, twist: -0.5 + TOOL_FACE_TURN, scale: 1.05 },
+  pickaxe: { rest: TOOL_REST, restRotation: TOOL_REST_ROTATION, grip: TOOL_GRIP, tilt: TOOL_TILT, twist: -0.35 + TOOL_FACE_TURN, scale: 1.05 },
   // Lo demás (comida, materiales…), pequeño y cerca, como siempre.
   hand: {
     rest: new THREE.Vector3(0.5, -0.56, -0.55),
@@ -161,6 +164,21 @@ export function swingPhases(impact: number) {
     /** Sigue de largo (o rebota) hasta aquí, frenando, y vuelve despacio al reposo. */
     follow: impact + (1 - impact) * 0.2,
   }
+}
+
+/**
+ * Cuánto gira la muñeca sobre el mango (radianes) al golpear, por clase: un giro leve para que se vea la cara del
+ * arma al caer. La mano no gira.
+ */
+export const SWING_TWIST: Record<WeaponClass, number> = { sword: 0.2, axe: 0.32, pickaxe: 0.28, hand: 0 }
+
+/** El giro de muñeca en el instante `p` del golpe: 0 al empezar, el máximo justo al pegar y 0 al acabar. */
+export function swingTwist(item: ItemId | null, p: number): number {
+  const amount = SWING_TWIST[weaponClass(item)]
+  if (!amount) return 0
+  const { impact } = swingPhases(swingImpactAt(item))
+  p = clamp01(p)
+  return p <= impact ? amount * smooth(p / impact) : amount * (1 - smooth((p - impact) / (1 - impact)))
 }
 
 const REST_POSE = pose(0, 0, 0, 0, 0, 0)
@@ -656,6 +674,7 @@ const trailPose: HandPose = { rx: 0, ry: 0, rz: 0, x: 0, y: 0, z: 0 }
 const blendTo = pose(0, 0, 0, 0, 0, 0)
 const rootMatrix = new THREE.Matrix4()
 const gripMatrix = new THREE.Matrix4()
+const twistMatrix = new THREE.Matrix4()
 const euler = new THREE.Euler()
 const quaternion = new THREE.Quaternion()
 const position = new THREE.Vector3()
@@ -890,6 +909,9 @@ export class Handheld {
     if (this.blendLeft > 0) mix(target, this.from, Object.assign(blendTo, target), smooth(1 - this.blendLeft / BLEND_TIME))
 
     this.updateMotion(dt, speed, grounded, look)
+    // El giro de muñeca del golpe va encima del giro de reposo del mango.
+    this.twist.rotation.y = this.hold.twist + (this.action === 'swing' ? swingTwist(this.item, this.actionTime / this.actionLength) : 0)
+    this.twist.updateMatrix()
     const { rest, restRotation } = this.hold
     const o = this.offset
     const drop = (1 - smooth(this.swap)) * SWAP_DROP
@@ -994,7 +1016,8 @@ export class Handheld {
 
   /** Deja en `rootMatrix` dónde está el objeto (del puño hacia +Y) en el instante `p` del golpe en curso. */
   private strikeMatrix(p: number) {
-    gripMatrix.compose(this.holder.position, this.holder.quaternion, this.holder.scale).multiply(this.twist.matrix)
+    const twist = this.hold.twist + (this.action === 'swing' ? swingTwist(this.item, p) : 0)
+    gripMatrix.compose(this.holder.position, this.holder.quaternion, this.holder.scale).multiply(twistMatrix.makeRotationY(twist))
     const { rest, restRotation } = this.hold
     const o = this.offset
     swingPose(this.item, this.variant, p, trailPose, this.landed)

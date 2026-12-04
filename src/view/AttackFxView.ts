@@ -562,9 +562,9 @@ const IMPACTS: Record<ImpactMaterial, ImpactLook> = {
   iron: { debris: 'shard', colors: ['#7b7268', '#9a978a', '#c8743a'], pieces: 6, sparks: 7, sparkColors: ['#ffb347', '#ffe2a0'], dust: '#9a9286', glint: '#ffd08a' },
   mithril: { debris: 'shard', colors: ['#6c7080', '#4fb3f0', '#8a8e9c'], pieces: 6, sparks: 6, sparkColors: ['#7fd8ff', '#e8fbff'], dust: '#8a8e9c', glint: '#9fe6ff' },
   crystal: { debris: 'glassShard', colors: ['#7ff0ff', '#c8fbff', '#4fd8f0'], pieces: 7, sparks: 4, sparkColors: ['#9ff4ff'], dust: null, glint: '#bff8ff' },
-  creature: { debris: null, colors: [], pieces: 0, sparks: 6, sparkColors: [PLAYER_HIT], dust: null },
-  rockCreature: { debris: 'shard', colors: ['#8a8578', '#6e6a60', '#a8a294'], pieces: 5, sparks: 5, sparkColors: ['#fff1c8'], dust: '#a8a294' },
-  woodCreature: { debris: 'chip', colors: ['#8a6a48', '#5e4630', '#b08a5e'], pieces: 5, sparks: 3, sparkColors: [PLAYER_HIT], dust: '#9a8466' },
+  creature: { debris: null, colors: [], pieces: 0, sparks: 1, sparkColors: [PLAYER_HIT], dust: null },
+  rockCreature: { debris: null, colors: [], pieces: 0, sparks: 1, sparkColors: ['#fff1c8'], dust: null },
+  woodCreature: { debris: null, colors: [], pieces: 0, sparks: 1, sparkColors: [PLAYER_HIT], dust: null },
 }
 /** Cuánto salta según con qué se golpea: lo pesado, más y más lejos; la espada y la mano contra un prop, poco. */
 const IMPACT_FORCE: Record<WeaponClass, number> = { axe: 1.15, pickaxe: 1.15, sword: 0.75, hand: 0.55 }
@@ -751,11 +751,11 @@ export class AttackFxView {
   }
 
   /**
-  /**
    * Un golpe del jugador que da en algo, en el punto exacto del impacto: lo que salta depende del material (astillas de
-   * madera, lascas y chispas de la piedra y el mineral, cristales, hojas) y de con qué se golpea. A un enemigo, la espada
-   * le deja un tajo y un destello; el hacha y el pico, un golpe más sordo. Sin daño, solo un golpe seco. Todo con algo de
-   * azar (cuántos, hacia dónde, de qué tamaño) para que no haya dos iguales, y poco: se va en menos de un segundo.
+   * madera, lascas y chispas de la piedra y el mineral, cristales, hojas) y de con qué se golpea. A un enemigo, el golpe
+   * es limpio: la espada deja un tajo corto y fino, lo pesado un chispazo mínimo y la mano nada; el cuerpo hace el resto.
+   * Sin daño, solo un golpe seco. Todo con algo de azar (cuántos, hacia dónde, de qué tamaño) para que no haya dos
+   * iguales, y poco: se va en menos de un segundo.
    */
   impact(hit: Impact) {
     const rng = this.rng
@@ -775,30 +775,24 @@ export class AttackFxView {
     if (creature) {
       const resisted = hit.efficacy === 'resisted'
       if (hit.tool === 'sword') {
-        // El tajo: una raya de luz que se abre a lo largo del corte, y una estrella en medio.
+        // Solo la marca del tajo: una raya corta y fina, sin estrella ni chispas en cadena.
         const cut = this.take(
           'cut',
-          CUT_TIME,
+          CUT_TIME * 0.65,
           (p, t) => {
-            p.mesh.scale.set(p.size * (0.35 + 0.65 * easeOut(Math.min(1, t * 3))), p.size * (1 - t * 0.6), 1)
-            p.material.opacity = (1 - t) ** 1.5
+            p.mesh.scale.set(p.size * (0.35 + 0.5 * easeOut(Math.min(1, t * 3))), p.size * (1 - t * 0.7), 1)
+            p.material.opacity = (1 - t) ** 1.6 * 0.7
           },
           tint,
         )
-        cut.size = resisted ? 0.28 : 0.42
+        cut.size = resisted ? 0.16 : 0.22
         cut.roll = hit.slash ?? (rng() - 0.5) * 1.2
         cut.mesh.position.set(x, y, z)
         cut.mesh.scale.set(cut.size * 0.35, cut.size, 1)
-        this.star(x, y, z, resisted ? 0.18 : 0.3, 0.12, tint)
-      } else {
-        // Lo pesado (y la mano): un golpe sordo, un destello redondo y algo de polvo.
-        this.flash(x, y, z, hit.tool === 'hand' ? 0.3 : 0.5, 0.14, tint)
-        if (hit.tool !== 'hand') this.star(x, y, z, resisted ? 0.18 : 0.28, 0.12, tint)
-        this.dust(x, y - 0.2, z, hit.tool === 'hand' ? 2 : 3, 0.35, 0.4, 0.2, 0.4, look.dust ?? '#c8c0b0')
+      } else if (hit.tool !== 'hand') {
+        // Un chispazo mínimo en el punto del golpe: ni destello redondo, ni estrella, ni polvo.
+        this.sparks(x, y, z, 1, 2.2, tint, SPARK_TIME * 0.55, toward, PLAYER_SPARK)
       }
-      const sparks = Math.round((resisted ? 0.5 : 1) * (look.sparks * 0.7 + (hit.tool === 'sword' ? 1 : 0)) * (0.8 + rng() * 0.4))
-      this.sparks(x, y, z, sparks, 3.2, hit.efficacy === 'effective' ? EFFECTIVE_HIT : look.sparkColors[0] ?? tint, SPARK_TIME * 0.8, toward, PLAYER_SPARK)
-      if (look.debris) this.debris(look, x, y, z, toward, Math.round(look.pieces * (0.5 + rng() * 0.4)), 0.9)
       return
     }
     // Un prop: lo que salta, hacia quien golpea.

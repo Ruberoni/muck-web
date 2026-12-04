@@ -4,12 +4,12 @@ import { resetProp, startRegrow, type PropData, type PropWorld } from './props'
 import { DEFAULT_ISLAND, type Island } from './world/island'
 import { enemyFloor } from './world/terrain'
 import { NO_EMIT, type Emit, type PlayerId, type TargetRef } from './events'
-import { ENEMY_DEFS, PROP_DEFS, REACH, SWEEP_TARGETS, type PropFamily } from './constants'
+import { ENEMY_DEFS, EYE_HEIGHT, PROP_DEFS, REACH, SWEEP_TARGETS, TOOL_SWEEP_TARGETS, type PropFamily, type WeaponClass } from './constants'
 import { enemyAimHeight, type Enemies, type EnemyData } from './enemies'
 import type { Inventory, ItemId } from './inventory'
 import type { Player } from './player'
 import type { Pickups } from './pickups'
-import { attackDamage, hitEfficacy, isSword, propDamage, swingCooldown, swingImpact, weaponClass } from './tiers'
+import { attackDamage, hitEfficacy, propDamage, swingCooldown, swingImpact, weaponClass } from './tiers'
 
 /** Lo que se puede golpear: un prop o un enemigo (se distinguen por `kind`). */
 export type Target = PropData | EnemyData
@@ -48,9 +48,19 @@ const AIM_SLACK_PROP = 0.5
 const AIM_SLACK_ENEMY = 1.5
 /** Ángulo máximo entre la mirada y el centro del objetivo (60°). */
 const AIM_MIN_COS = Math.cos(Math.PI / 3)
+/**
+ * Lo que alcanza cada golpe además del apuntado, por clase: enemigos y props de su familia (los cupos son por tipo, y
+ * el apuntado ocupa una plaza del suyo) y el coseno del semiángulo del cono frontal, medido sobre el yaw. La espada
+ * barre más enemigos y más abierto; las herramientas, menos y más cerradas, pero también alcanzan props de su familia.
+ */
+const SWEEP: Partial<Record<WeaponClass, { enemies: number; props: number; cos: number }>> = {
+  sword: { enemies: SWEEP_TARGETS, props: 0, cos: Math.cos(Math.PI / 3) },
+  axe: { enemies: TOOL_SWEEP_TARGETS, props: TOOL_SWEEP_TARGETS, cos: Math.cos(Math.PI / 4) },
+  pickaxe: { enemies: TOOL_SWEEP_TARGETS, props: TOOL_SWEEP_TARGETS, cos: Math.cos(Math.PI / 4) },
+}
 
 /**
- * Objetivo, golpes, destrucción de props y recogida de bayas (el rebrote es `growBerries`); golpes a enemigos.
+ * Objetivo, golpes, destrucción de props y recogida de plantas al interactuar (el rebrote es `growBerries`); golpes a enemigos.
  * Lo que sueltan árboles, rocas y enemigos cae al suelo (`pickups`); las bayas van directas al inventario de
  * quien golpea. Es una para todos los jugadores: lo de cada uno (objetivo, cooldown, inventario) va en su Fighter.
  * Solo cambia el estado: lo que se ve (wobble, props ocultos, bayas) lo dibuja PropView desde los eventos.
@@ -133,22 +143,65 @@ export class Interaction {
     const target = fighter.target
     this.emit({ type: 'playerStrike', id: fighter.id, item: fighter.inventory.selectedItem, target: refOf(target) })
     const hit = target ? this.hit(fighter, target) : false
-    const swept = isSword(fighter.inventory.selectedItem) && this.sweep(fighter, target)
+    const swept = this.sweep(fighter, target)
     return { target, dropped: hit || swept }
   }
 
   /**
-   * El arco de la espada: además del apuntado, alcanza a los enemigos más cercanos de delante, hasta SWEEP_TARGETS,
-   * aunque el golpe vaya al aire. Solo enemigos, nunca props. Lo decide el servidor: la predicción no sabe qué acierta.
+   * El resto del golpe en arco: además del apuntado, alcanza a los enemigos más cercanos de delante y, con hacha o
+   * pico, a los props de su familia, hasta los cupos de su arma (SWEEP). Los cupos son por tipo y el apuntado ocupa
+   * una plaza del suyo; la mano no barre. El cono va sobre el yaw, no sobre el rayo de la pantalla. Solo enemigos y
+   * props de la familia de la herramienta (nunca arbustos ni hierbas): así un hacha no recoge varias bayas de golpe.
+   * Lo decide el servidor: la predicción no sabe qué acierta.
    */
   private sweep(fighter: Fighter, target: Target | null): boolean {
-    if (!this.enemies) return false
+    const item = fighter.inventory.selectedItem
+    const cls = weaponClass(item)
+    const sweep = SWEEP[cls]
+    if (!sweep) return false
     const { pos } = fighter.player
-    const distance = (e: EnemyData) => Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z)
-    const near = this.enemies.list.filter((e) => e !== target && this.enemyInReach(fighter, e, 0)).sort((a, b) => distance(a) - distance(b) || a.id - b.id)
+    const distance = (x: number, z: number) => Math.hypot(x - pos.x, z - pos.z)
     let dropped = false
-    for (const enemy of near.slice(0, SWEEP_TARGETS - (target?.kind === 'enemy' ? 1 : 0))) dropped = this.hitEnemy(fighter, enemy) || dropped
+
+    if (this.enemies) {
+      let slots = sweep.enemies - (target?.kind === 'enemy' ? 1 : 0)
+      const near = this.enemies.list
+        .filter((e) => e !== target && e.alive)
+        .filter((e) => this.inSweep(fighter, e.pos.x, enemyFloor(this.island, e.pos.x, e.pos.z) + enemyAimHeight(e.type, e.look), e.pos.z, ENEMY_DEFS[e.type].radius, sweep.cos))
+        .sort((a, b) => distance(a.pos.x, a.pos.z) - distance(b.pos.x, b.pos.z) || a.id - b.id)
+      for (const enemy of near) {
+        if (slots-- <= 0) break
+        dropped = this.hitEnemy(fighter, enemy) || dropped
+      }
+    }
+
+    if (sweep.props > 0) {
+      const aimed = target !== null && target.kind !== 'enemy' && PROP_DEFS[target.kind].tool === cls && propDamage(item, target.kind) > 0
+      let slots = sweep.props - (aimed ? 1 : 0)
+      const near = [...this.world.grid.query(pos.x, pos.z, REACH + this.hitboxes.reach)]
+        .filter((p) => p !== target && p.alive && PROP_DEFS[p.kind].tool === cls && propDamage(item, p.kind) > 0)
+        .filter((p) => this.inSweep(fighter, p.x, aimHeight(p), p.z, p.radius, sweep.cos))
+        .sort((a, b) => distance(a.x, a.z) - distance(b.x, b.z) || a.id - b.id)
+      for (const prop of near) {
+        if (slots-- <= 0) break
+        dropped = this.hit(fighter, prop) || dropped
+      }
+    }
     return dropped
+  }
+
+  /** Si (x, y, z) cae en el cono frontal de `cos` alrededor del yaw y a REACH + `radius` de los ojos. */
+  private inSweep(fighter: Fighter, x: number, y: number, z: number, radius: number, cos: number): boolean {
+    const { pos, yaw } = fighter.player
+    const dx = x - pos.x
+    const dy = y - (pos.y + EYE_HEIGHT)
+    const dz = z - pos.z
+    if (Math.hypot(dx, dy, dz) > REACH + radius) return false
+    const flat = Math.hypot(dx, dz)
+    // Pegado al objetivo cualquier dirección vale (como en `inReach`).
+    if (flat < 1e-6) return true
+    // forward = (-sin(yaw), -cos(yaw))
+    return (-dx * Math.sin(yaw) - dz * Math.cos(yaw)) / flat >= cos
   }
 
   /** Devuelve si el golpe suelta algo. */
@@ -157,7 +210,8 @@ export class Interaction {
     const prop = target
     // Otro jugador lo rompió antes en este mismo paso.
     if (!prop.alive) return false
-    if (PROP_DEFS[prop.kind].harvest) return this.harvest(fighter, prop)
+    // Las plantas no se golpean: se recogen con la tecla de interactuar (`harvestTarget`).
+    if (PROP_DEFS[prop.kind].harvest) return false
     // Sin la herramienta que pide (§2.4 del plan) el golpe se da, pero no le hace nada: ni vida ni `propHit`.
     const damage = propDamage(fighter.inventory.selectedItem, prop.kind)
     if (damage <= 0) return false
@@ -192,7 +246,14 @@ export class Interaction {
     this.pickups.drop(drop.item, drop.amount, prop.x, prop.y + DROP_HEIGHT[family], prop.z)
   }
 
-  /** Cada clic quita una baya; el arbusto se queda aunque esté vacío. Sin sitio en la hotbar, la baya se queda. */
+  /** Recoge una unidad de la planta que el jugador tiene delante, si es una. Devuelve si lo era. */
+  harvestTarget(fighter: Fighter): boolean {
+    const target = fighter.target
+    if (!target || target.kind === 'enemy' || !PROP_DEFS[target.kind].harvest) return false
+    return this.harvest(fighter, target)
+  }
+
+  /** Cada pulsación quita una baya; el arbusto se queda aunque esté vacío. Sin sitio en la hotbar, la baya se queda. */
   private harvest(fighter: Fighter, bush: PropData): boolean {
     const { drop } = PROP_DEFS[bush.kind]
     const { inventory } = fighter

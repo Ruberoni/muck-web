@@ -12,6 +12,7 @@ import {
   EYE_HEIGHT,
   GAME_OVER_DELAY,
   GRAVE_HOLD,
+  HUNGER_MAX,
   LIT_SHARE,
   METEOR_RADIUS,
   MOTOR_TIME,
@@ -29,6 +30,7 @@ import {
   RESPAWN_SHIELD,
   ROCK_SPEED,
   CONSUMABLE_DEFS,
+  SPECIAL_ATTACK_STATS,
   STATION_RANGE,
   STEP,
 } from './constants'
@@ -69,72 +71,6 @@ const TOSS_HEIGHT = 1.2
 /** Altura sobre el suelo desde la que sale lo que termina una estación. */
 /** Intentos de encontrar dónde cae el avión o dónde va la tumba. */
 const CRASH_ATTEMPTS = 20
-// Los ataques especiales de los jefes (ver `special`). Los del trasgo gigante y del Lanzarrocas se esquivan bien, pero
-// castigan mucho al que se los come: sin armadura uno de los fuertes mata y los otros dejan al borde de la muerte; con
-// la de hierro (−25 %) o la de mithril (−42 %) se aguanta algo más.
-const STOMP_RADIUS = 7
-const STOMP_SPEED = 12
-const STOMP_WIDTH = 1.2
-const STOMP_DAMAGE = 85
-const ARROW_SPEED = 30
-/** Cada una de las tres: las tres juntas matan sin armadura (y cada una frena, ARROW_DAZE). */
-const ARROW_DAMAGE = 35
-const ARROW_HEIGHT = 2.6
-const SMASH_REACH = 2
-const SMASH_RADIUS = 2.6
-const SMASH_DAMAGE = 100
-/** Gólems que llama el lanzarrocas cada vez, cuántos puede tener a la vez a su alrededor (SUMMON_AREA) y a qué distancia salen. */
-const SUMMON_COUNT = 2
-const SUMMON_MAX = 3
-const SUMMON_AREA = 20
-const SUMMON_RING = 3.5
-const FAST_ROCK_SPEED = 30
-const FAST_ROCK_DAMAGE = 85
-const FAST_ROCK_HEIGHT = 3.2
-// Los del Guardián del meteorito castigan igual que los del gigante y el Lanzarrocas, y además queman (BURN, unos 24
-// más mientras arde): sin armadura, lo que da de lleno mata.
-/** El tajo de lava: el espadón da delante, hacia el jugador, y el suelo arde ahí. */
-const LAVA_SLASH_REACH = 2.2
-const LAVA_SLASH_RADIUS = 2.4
-const LAVA_SLASH_DAMAGE = 95
-const FIRE_RING_RADIUS = 9
-const FIRE_RING_SPEED = 8
-const FIRE_RING_WIDTH = 1.4
-const FIRE_RING_DAMAGE = 80
-/** Enfurecido, el segundo anillo sale tanto después del primero: hay que saltar dos veces. */
-const FIRE_RING_SECOND = 0.75
-/** El meteorito pequeño: cae donde estabas al acabar el aviso, que es lo que tarda en bajar. */
-const METEOR_DROP_RADIUS = 2.2
-const METEOR_DROP_WARNING = 1
-const METEOR_DROP_DAMAGE = 90
-/** Enfurecido caen tres: uno donde estás y dos a esta distancia, uno tras otro. */
-const METEOR_DROP_FURY = 3
-const METEOR_DROP_SPREAD = 3.5
-const METEOR_DROP_DELAY = 0.3
-const BURN_POOLS = 4
-const BURN_RADIUS = 2.2
-const BURN_WARNING = 0.8
-const BURN_TIME = 5
-const BURN_EVERY = 0.5
-const BURN_DAMAGE = 12
-const PULSE_RADIUS = 4.5
-const PULSE_WARNING = 0.5
-const PULSE_DAMAGE = 25
-const PILLARS = 6
-const PILLAR_FIRST = 2
-const PILLAR_SPACING = 2.2
-const PILLAR_RADIUS = 1.3
-const PILLAR_WARNING = 0.7
-const PILLAR_DELAY = 0.12
-const PILLAR_DAMAGE = 20
-const SHARDS = 5
-/** Ángulo entre la primera y la última esquirla del abanico. */
-const SHARD_SPREAD = 1
-const SHARD_SPEED = 16
-const SHARD_DAMAGE = 12
-const BEAM_RADIUS = 2.2
-const BEAM_WARNING = 0.8
-const BEAM_DAMAGE = 35
 /** Lo que se aparta el puesto del mercader del faro y del tótem (desde su borde). */
 const MERCHANT_GAP = 25
 /** Altura sobre el suelo desde la que sale una roca lanzada. */
@@ -145,6 +81,19 @@ const THROW_HEIGHT = 1.5
  * `gone` (socket cerrado) no: ni se mueve, ni es objetivo, ni cuenta, pero conserva su hueco para cuando vuelva.
  */
 export type Connection = 'present' | 'absent' | 'gone'
+
+/**
+ * Modo de prácticas de la arena de desarrollo: no cambia nada por defecto. `invulnerable` no aplica daño al
+ * jugador y le deja la vida llena; `noHunger` le mantiene el hambre llena; `quietSpecials` deja a los enemigos
+ * quietos y sin ataques automáticos (los forzados a mano siguen funcionando).
+ */
+export interface PracticeOptions {
+  invulnerable: boolean
+  noHunger: boolean
+  quietSpecials: boolean
+}
+
+const NO_PRACTICE: PracticeOptions = { invulnerable: false, noHunger: false, quietSpecials: false }
 
 /** Un jugador en la simulación: su cuerpo, su inventario, sus golpes y lo que lleva aplicado de sus acciones. */
 export interface PlayerSlot extends Actor {
@@ -160,6 +109,10 @@ export interface PlayerSlot extends Actor {
   deaths: number
   /** Segundos que lleva mantenida la tecla de uso sobre algo. */
   useHeld: number
+  /** Sobre qué se está manteniendo el uso (id de estructura o null). */
+  useTarget: number | null
+  /** Si en el paso anterior estaba mantenida la tecla de uso: distingue la pulsación de mantenerla. */
+  useWasHeld: boolean
 }
 
 /** Un PlayerSlot como datos (el objetivo no se guarda: se recalcula en cada paso). */
@@ -250,6 +203,8 @@ export class Simulation {
   spawnCenter!: { x: number; z: number }
   /** Cómo acabó la partida; null mientras se juega. */
   result: MatchResult | null = null
+  /** Modo de prácticas de la arena de desarrollo (inactivo por defecto). */
+  readonly practice: PracticeOptions = { ...NO_PRACTICE }
   /** Azar de la simulación (enemigos, objetos que caen). */
   private rng: Rng
   /** null: nadie ha fijado reglas (pruebas): ciclo de referencia, sin Noche Eterna. */
@@ -306,6 +261,7 @@ export class Simulation {
     }, island)
     this.obstacles = [world.grid, this.structures.grid, this.worldEvents.grid]
     this.enemies = new Enemies(this.obstacles, this.rng, emit, (kind, from, target, damage, speed) => this.launchAt(kind, from, target, damage, speed), island, (e, id, target) => this.special(e, id, target))
+    this.enemies.quiet = this.practice.quietSpecials
     this.pickups = new Pickups(this.obstacles, this.rng, emit, island)
     this.projectiles = new Projectiles(this.obstacles, emit, island)
     this.interaction = new Interaction(world, this.pickups, this.enemies, emit, island)
@@ -368,6 +324,8 @@ export class Simulation {
       shieldUntil: 0,
       deaths: 0,
       useHeld: 0,
+      useTarget: null,
+      useWasHeld: false,
     }
     this.players.set(id, slot)
     return slot
@@ -380,6 +338,12 @@ export class Simulation {
 
   setConnection(id: PlayerId, connection: Connection) {
     this.slot(id).connection = connection
+  }
+
+  /** Activa o desactiva las ayudas de la arena sin tocar el resto de la partida. */
+  setPractice(options: Partial<PracticeOptions>) {
+    Object.assign(this.practice, options)
+    this.enemies.quiet = this.practice.quietSpecials
   }
 
   /**
@@ -466,6 +430,8 @@ export class Simulation {
         this.hurtPlane(damage)
         continue
       }
+      // En la arena inmortal el ataque se ve y se apunta, pero no quita vida.
+      if (this.practice.invulnerable) continue
       const { player, inventory } = this.slot(playerId)
       const hit = damageTaken(damage, inventory.equipped, player, from)
       if (hit.blocked > 0) spendGuard(player, hit.blocked)
@@ -536,6 +502,13 @@ export class Simulation {
         },
         warm,
       )
+      if (this.practice.noHunger) slot.player.hunger = HUNGER_MAX
+      // La vida se queda llena y no hay fuego ni aturdimiento que duren: el jugador no muere en la arena.
+      if (this.practice.invulnerable) {
+        slot.player.health = maxHealthOf(slot.player.boosts)
+        slot.player.burnLeft = 0
+        slot.player.slowLeft = 0
+      }
       if (isDead(slot.player)) this.die(slot)
     }
     if (this.gameOverAt === null && this.result === null && present.length > 0 && present.every((s) => !s.alive && this.outOfLives(s))) {
@@ -599,6 +572,8 @@ export class Simulation {
       slot.shieldUntil = 0
       slot.deaths = 0
       slot.useHeld = 0
+      slot.useTarget = null
+      slot.useWasHeld = false
       Object.assign(slot.player, createPlayer(this.env, slot.spawn.x, slot.spawn.z))
     }
     this.gameOverAt = null
@@ -639,35 +614,41 @@ export class Simulation {
   private special(e: EnemyData, id: SpecialId, target: EnemyPrey) {
     const { x, z } = e.pos
     const floor = enemyFloor(this.island, x, z)
+    const stats = SPECIAL_ATTACK_STATS
     const aim = (height: number) => ({ x: target.pos.x, y: this.island.heightAt(target.pos.x, target.pos.z) + height, z: target.pos.z })
     switch (id) {
-      case 'stomp':
-        this.hazards.add({ look: 'stomp', x, z, radius: STOMP_RADIUS, startTick: this.tick, hitTick: this.tick, damage: STOMP_DAMAGE, ring: { speed: STOMP_SPEED, width: STOMP_WIDTH } })
+      case 'stomp': {
+        const s = stats.stomp
+        this.hazards.add({ look: 'stomp', x, z, radius: s.radius, startTick: this.tick, hitTick: this.tick, damage: s.damage, ring: { speed: s.speed!, width: s.width! } })
         break
+      }
       case 'arrowVolley': {
         // Una flecha (de tres) hacia donde está ahora: rápida y casi recta.
-        const from = { x, y: floor + ARROW_HEIGHT, z }
-        this.projectiles.launch(this.tick, 'arrow', from, aimedVelocity(from, aim(EYE_HEIGHT / 2), ARROW_SPEED), ARROW_DAMAGE)
+        const s = stats.arrowVolley
+        const from = { x, y: floor + s.height!, z }
+        this.projectiles.launch(this.tick, 'arrow', from, aimedVelocity(from, aim(EYE_HEIGHT / 2), s.speed!), s.damage)
         break
       }
       case 'smash': {
         // Golpea el suelo delante, hacia el jugador: alejarse durante el aviso lo esquiva.
+        const s = stats.smash
         const dx = target.pos.x - x
         const dz = target.pos.z - z
         const length = Math.hypot(dx, dz) || 1
-        const at = { x: x + (dx / length) * SMASH_REACH, z: z + (dz / length) * SMASH_REACH }
-        this.hazards.add({ look: 'rock', ...at, radius: SMASH_RADIUS, startTick: this.tick, hitTick: this.tick, damage: SMASH_DAMAGE })
+        const at = { x: x + (dx / length) * s.reach!, z: z + (dz / length) * s.reach! }
+        this.hazards.add({ look: 'rock', ...at, radius: s.radius, startTick: this.tick, hitTick: this.tick, damage: s.damage })
         break
       }
       case 'summonGolems': {
-        // Salen del suelo a su alrededor, en tierra, sin pasar de SUMMON_MAX gólems cerca.
-        const near = this.enemies.list.filter((g) => g.alive && g.type === 'golem' && Math.hypot(g.pos.x - x, g.pos.z - z) < SUMMON_AREA).length
-        const count = Math.min(SUMMON_COUNT, SUMMON_MAX - near)
+        // Salen del suelo a su alrededor, en tierra, sin pasar de su máximo de gólems cerca.
+        const s = stats.summonGolems
+        const near = this.enemies.list.filter((g) => g.alive && g.type === 'golem' && Math.hypot(g.pos.x - x, g.pos.z - z) < s.area!).length
+        const count = Math.min(s.count!, s.max! - near)
         const start = this.rng() * Math.PI * 2
         for (let i = 0, made = 0; i < 8 && made < count; i++) {
           const angle = start + (i * Math.PI * 2) / 8
-          const gx = x + Math.cos(angle) * SUMMON_RING
-          const gz = z + Math.sin(angle) * SUMMON_RING
+          const gx = x + Math.cos(angle) * s.ring!
+          const gz = z + Math.sin(angle) * s.ring!
           if (this.island.heightAt(gx, gz) <= WATER_LEVEL) continue
           this.enemies.spawnAt(gx, gz, 'golem', 1, true)
           made++
@@ -675,84 +656,95 @@ export class Simulation {
         break
       }
       case 'fastRock': {
-        const from = { x, y: floor + FAST_ROCK_HEIGHT, z }
-        this.projectiles.launch(this.tick, 'rock', from, aimedVelocity(from, aim(EYE_HEIGHT / 2), FAST_ROCK_SPEED), FAST_ROCK_DAMAGE)
+        const s = stats.fastRock
+        const from = { x, y: floor + s.height!, z }
+        this.projectiles.launch(this.tick, 'rock', from, aimedVelocity(from, aim(EYE_HEIGHT / 2), s.speed!), s.damage)
         break
       }
       case 'lavaSlash': {
         // Como el golpe al suelo del Lanzarrocas, pero el espadón quema: alejarse durante el aviso lo esquiva.
+        const s = stats.lavaSlash
         const dx = target.pos.x - x
         const dz = target.pos.z - z
         const length = Math.hypot(dx, dz) || 1
-        const at = { x: x + (dx / length) * LAVA_SLASH_REACH, z: z + (dz / length) * LAVA_SLASH_REACH }
-        this.hazards.add({ look: 'fire', ...at, radius: LAVA_SLASH_RADIUS, startTick: this.tick, hitTick: this.tick, damage: LAVA_SLASH_DAMAGE, burn: true })
+        const at = { x: x + (dx / length) * s.reach!, z: z + (dz / length) * s.reach! }
+        this.hazards.add({ look: 'fire', ...at, radius: s.radius, startTick: this.tick, hitTick: this.tick, damage: s.damage, burn: true })
         break
       }
       case 'fireRing': {
         // Enfurecido, otro detrás: el que cae del primer salto se come el segundo.
-        const rings = furious(e) ? 2 : 1
+        const s = stats.fireRing
+        const rings = furious(e) ? s.furyCount! : s.count!
         for (let i = 0; i < rings; i++) {
-          const hitTick = this.tick + ticks(i * FIRE_RING_SECOND)
-          this.hazards.add({ look: 'fire', x, z, radius: FIRE_RING_RADIUS, startTick: this.tick, hitTick, damage: FIRE_RING_DAMAGE, ring: { speed: FIRE_RING_SPEED, width: FIRE_RING_WIDTH }, burn: true })
+          const hitTick = this.tick + ticks(i * s.every!)
+          this.hazards.add({ look: 'fire', x, z, radius: s.radius, startTick: this.tick, hitTick, damage: s.damage, ring: { speed: s.speed!, width: s.width! }, burn: true })
         }
         break
       }
       case 'meteorDrop': {
         // Donde está al acabar el aviso: el que se queda quieto se lo come. Enfurecido, dos más alrededor, uno tras otro.
-        const count = furious(e) ? METEOR_DROP_FURY : 1
+        const s = stats.meteorDrop
+        const count = furious(e) ? s.furyCount! : s.count!
         const turn = this.rng() * Math.PI * 2
         for (let i = 0; i < count; i++) {
           const angle = turn + (i * Math.PI * 2) / Math.max(1, count - 1)
-          const r = i === 0 ? 0 : METEOR_DROP_SPREAD
+          const r = i === 0 ? 0 : s.spacing!
           const at = { x: target.pos.x + Math.cos(angle) * r, z: target.pos.z + Math.sin(angle) * r }
-          const hitTick = this.tick + ticks(METEOR_DROP_WARNING + i * METEOR_DROP_DELAY)
-          this.hazards.add({ look: 'meteor', ...at, radius: METEOR_DROP_RADIUS, startTick: this.tick, hitTick, damage: METEOR_DROP_DAMAGE, burn: true })
+          const hitTick = this.tick + ticks(s.warning + i * s.every!)
+          this.hazards.add({ look: 'meteor', ...at, radius: s.radius, startTick: this.tick, hitTick, damage: s.damage, burn: true })
         }
         break
       }
-      case 'lightBeam':
+      case 'lightBeam': {
         // Donde está al acabar el aviso: el que se queda quieto se lo come.
-        this.hazards.add({ look: 'light', x: target.pos.x, z: target.pos.z, radius: BEAM_RADIUS, startTick: this.tick, hitTick: this.tick + ticks(BEAM_WARNING), damage: BEAM_DAMAGE })
+        const s = stats.lightBeam
+        this.hazards.add({ look: 'light', x: target.pos.x, z: target.pos.z, radius: s.radius, startTick: this.tick, hitTick: this.tick + ticks(s.warning), damage: s.damage })
         break
+      }
       case 'burningGround': {
-        // Uno donde está y los demás alrededor, repartidos: arden BURN_TIME segundos y queman cada BURN_EVERY.
+        // Uno donde está y los demás alrededor, repartidos: arden los segundos que diga y queman cada `every`.
+        const s = stats.burningGround
         const turn = this.rng() * Math.PI * 2
-        for (let i = 0; i < BURN_POOLS; i++) {
-          const angle = turn + (i * Math.PI * 2) / (BURN_POOLS - 1) + (this.rng() - 0.5) * 0.8
+        for (let i = 0; i < s.count!; i++) {
+          const angle = turn + (i * Math.PI * 2) / (s.count! - 1) + (this.rng() - 0.5) * 0.8
           const r = i === 0 ? 0 : 3 + this.rng() * 2
-          const hitTick = this.tick + ticks(BURN_WARNING)
+          const hitTick = this.tick + ticks(s.warning)
           const at = { x: target.pos.x + Math.cos(angle) * r, z: target.pos.z + Math.sin(angle) * r }
-          this.hazards.add({ look: 'lava', ...at, radius: BURN_RADIUS, startTick: this.tick, hitTick, endTick: hitTick + ticks(BURN_TIME), pulse: ticks(BURN_EVERY), damage: BURN_DAMAGE, burn: true })
+          this.hazards.add({ look: 'lava', ...at, radius: s.radius, startTick: this.tick, hitTick, endTick: hitTick + ticks(s.duration!), pulse: ticks(s.every!), damage: s.damage, burn: true })
         }
         break
       }
-      case 'pulse':
-        this.hazards.add({ look: 'crystal', x, z, radius: PULSE_RADIUS, startTick: this.tick, hitTick: this.tick + ticks(PULSE_WARNING), damage: PULSE_DAMAGE })
+      case 'pulse': {
+        const s = stats.pulse
+        this.hazards.add({ look: 'crystal', x, z, radius: s.radius, startTick: this.tick, hitTick: this.tick + ticks(s.warning), damage: s.damage })
         break
+      }
       case 'pillars': {
         // En fila hacia donde está, uno tras otro desde el Coloso: se esquiva de lado.
+        const s = stats.pillars
         const dx = target.pos.x - x
         const dz = target.pos.z - z
         const length = Math.hypot(dx, dz) || 1
-        for (let i = 0; i < PILLARS; i++) {
-          const d = PILLAR_FIRST + i * PILLAR_SPACING
-          const hitTick = this.tick + ticks(PILLAR_WARNING + i * PILLAR_DELAY)
-          this.hazards.add({ look: 'crystal', x: x + (dx / length) * d, z: z + (dz / length) * d, radius: PILLAR_RADIUS, startTick: this.tick, hitTick, damage: PILLAR_DAMAGE })
+        for (let i = 0; i < s.count!; i++) {
+          const d = s.first! + i * s.spacing!
+          const hitTick = this.tick + ticks(s.warning + i * s.every!)
+          this.hazards.add({ look: 'crystal', x: x + (dx / length) * d, z: z + (dz / length) * d, radius: s.radius, startTick: this.tick, hitTick, damage: s.damage })
         }
         break
       }
       case 'shardFan': {
         // Cinco abiertas en abanico, la del centro hacia el jugador: entre dos hay hueco.
-        const from = { x, y: floor + 2.4, z }
+        const s = stats.shardFan
+        const from = { x, y: floor + s.height!, z }
         const to = aim(0.9)
         const dx = to.x - x
         const dz = to.z - z
-        for (let i = 0; i < SHARDS; i++) {
-          const a = (i / (SHARDS - 1) - 0.5) * SHARD_SPREAD
+        for (let i = 0; i < s.count!; i++) {
+          const a = (i / (s.count! - 1) - 0.5) * s.spread!
           const cos = Math.cos(a)
           const sin = Math.sin(a)
           const point = { x: x + dx * cos - dz * sin, y: to.y, z: z + dx * sin + dz * cos }
-          this.projectiles.launch(this.tick, 'shard', from, aimedVelocity(from, point, SHARD_SPEED), SHARD_DAMAGE)
+          this.projectiles.launch(this.tick, 'shard', from, aimedVelocity(from, point, s.speed!), s.damage)
         }
         break
       }
@@ -865,14 +857,38 @@ export class Simulation {
     }
   }
 
-  /** La tecla de uso: pulsarla entrega; mantenerla cuenta el tiempo, para lo que no debe hacerse sin querer. */
+  /**
+   * La tecla de interactuar: al empezar a mantenerla recoge la planta que se tiene delante (una por pulsación) y,
+   * si no, entrega o usa lo que haya cerca. Mantenerla cuenta el tiempo para lo que no debe hacerse sin querer
+   * (tótem, tumba). Al cambiar de estructura se reinicia el tiempo.
+   */
   private use(slot: PlayerSlot, held: boolean) {
-    const target = held ? usableNear(this.structures.list, slot.player.pos) : null
-    if (!target) {
+    if (!held) {
       slot.useHeld = 0
+      slot.useTarget = null
+      slot.useWasHeld = false
       return
     }
-    const pressed = slot.useHeld === 0
+    const fresh = !slot.useWasHeld
+    slot.useWasHeld = true
+    // Recoger tiene prioridad y es una unidad por pulsación: mantenerla no vuelve a coger.
+    if (fresh && this.interaction.harvestTarget(slot)) {
+      slot.useHeld = 0
+      slot.useTarget = null
+      return
+    }
+    const target = usableNear(this.structures.list, slot.player.pos)
+    if (!target) {
+      slot.useHeld = 0
+      slot.useTarget = null
+      return
+    }
+    if (slot.useTarget !== target.id) {
+      slot.useTarget = target.id
+      slot.useHeld = 0
+    }
+    // Al llegar a una estructura con la tecla ya mantenida también actúa; el tiempo de mantener se reinicia con el cambio.
+    const pressed = fresh || slot.useHeld === 0
     slot.useHeld += STEP
     if (target.kind === 'totem' && isBuilt(target) && !target.awake && slot.useHeld >= TOTEM_HOLD) this.activateTotem(target)
     if (target.kind === 'grave' && this.threat.state.totem && !target.opened && slot.useHeld >= GRAVE_HOLD) this.openGrave(target)

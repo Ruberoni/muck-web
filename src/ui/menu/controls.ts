@@ -41,7 +41,7 @@ export function controlGroups(bindings: Bindings): ControlGroup[] {
       title: 'Combate y comida',
       rows: [
         { key: k('attack'), text: 'golpear (mantener para repetir)' },
-        { key: k('block'), text: 'con escudo: mantener para bloquear; si no, comer' },
+        { key: k('use'), text: 'interactuar: recoger plantas, abrir estaciones y usar construcciones; con escudo y sin nada delante, bloquear; con comida en la mano y sin nada delante, comer' },
         { key: k('eat'), text: 'comer lo que llevas en la mano (si no, una baya)' },
       ],
     },
@@ -49,7 +49,8 @@ export function controlGroups(bindings: Bindings): ControlGroup[] {
       title: 'Inventario y crafteo',
       rows: [
         { key: '1–9 / Rueda', text: 'elegir casilla' },
-        { key: `${k('inventory')} / ${k('use')}`, text: 'inventario (Mayús + clic: ponerse peto o escudo)' },
+        { key: k('inventory'), text: 'inventario (Mayús + clic: ponerse peto o escudo)' },
+        { key: k('inventoryCamera'), text: 'con el inventario abierto: mantener para mirar con el ratón; soltar para volver a la pantalla' },
         { key: k('recipes'), text: `recetas (clic: fabricar; Mayús + clic: hasta ${CRAFT_MANY})` },
         { key: k('drop'), text: 'tirar uno de la mano (Ctrl + tecla: todos)' },
       ],
@@ -58,8 +59,7 @@ export function controlGroups(bindings: Bindings): ControlGroup[] {
       title: 'Construir y estaciones',
       rows: [
         { key: k('attack'), text: 'con fogata o estación en la mano: colocarla' },
-        { key: k('block'), text: 'mirando a una estación: abrirla' },
-        { key: k('use'), text: 'cerca de una construcción o fogata: entregar, cargar, cocinar' },
+        { key: k('use'), text: 'mirando a una estación: abrirla; cerca de una construcción o fogata: entregar, cargar, cocinar' },
       ],
     },
     {

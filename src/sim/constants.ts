@@ -118,6 +118,8 @@ const SWORD_COOLDOWN = 0.42
 export const STRIKE_DELAY: Record<WeaponClass, number> = { sword: 0.2, axe: 0.31, pickaxe: 0.31, hand: 0.26 }
 /** Enemigos a los que alcanza un golpe de espada como mucho, contando al apuntado (Interaction). */
 export const SWEEP_TARGETS = 4
+/** Enemigos y props a los que alcanza un golpe de hacha o pico como mucho, contando al apuntado (Interaction). */
+export const TOOL_SWEEP_TARGETS = 2
 export const WOBBLE_DURATION = 0.15
 
 /** Familia de un prop: decide su forma, su hitbox, de dónde cae lo que suelta y cómo suena. */
@@ -326,6 +328,191 @@ export interface SpecialDef {
 export const SPECIAL_GAP = 2.5
 /** Con la coraza rota, las esperas de los ataques especiales se quedan en esto: el Coloso se enfada. */
 export const SHELL_BROKEN_PACE = 0.75
+
+/**
+ * Lo que hace cada ataque especial, en un solo sitio: lo usa la simulación para crearlo y la arena de desarrollo
+ * para enseñarlo en el panel. Los números son los mismos que antes vivían en `Simulation.special`.
+ */
+export interface SpecialAttackStats {
+  name: string
+  /** Lo que quita de lleno, sin armadura ni escudo. */
+  damage: number
+  /** Segundos entre el aviso y el golpe (0: pega al momento). */
+  warning: number
+  /** Radio de la zona, del anillo o del estallido. */
+  radius: number
+  /** Ancho del anillo (solo las ondas). */
+  width?: number
+  /** Velocidad de la onda o del proyectil. */
+  speed?: number
+  /** Alcance hacia delante (golpes al suelo y tajo de lava). */
+  reach?: number
+  /** Altura desde la que sale un proyectil. */
+  height?: number
+  /** Proyectiles, charcos, pilares o meteoritos que salen de una vez. */
+  count?: number
+  /** Cuántos más salen enfurecido (si cambia). */
+  furyCount?: number
+  /** Separación entre varios (pilares o meteoritos). */
+  spacing?: number
+  /** Metros hasta el primer pilar. */
+  first?: number
+  /** Segundos entre dos del mismo ataque (flechas, pilares, meteoritos). */
+  every?: number
+  /** Segundos que dura el suelo ardiendo. */
+  duration?: number
+  /** Abanico total del tiro de esquirlas, en radianes. */
+  spread?: number
+  /** Gólems que puede tener cerca el Lanzarrocas y a qué distancia salen. */
+  max?: number
+  area?: number
+  ring?: number
+  /** Quema al tocar. */
+  burn?: boolean
+  /** Para el panel de la arena. */
+  note: string
+}
+
+export const SPECIAL_ATTACK_STATS: Readonly<Record<SpecialId, SpecialAttackStats>> = {
+  stomp: {
+    name: 'Pisotón',
+    damage: 85,
+    warning: 0,
+    radius: 7,
+    width: 1.2,
+    speed: 12,
+    note: 'Onda de 7 m que se esquiva saltando o alejándose.',
+  },
+  charge: {
+    name: 'Embestida',
+    damage: 100,
+    warning: 0.8,
+    radius: 0,
+    speed: 16,
+    every: 0.6,
+    note: 'Corre en línea recta; apartarse durante el aviso la esquiva. Acaba aturdido.',
+  },
+  arrowVolley: {
+    name: 'Tres flechas',
+    damage: 35,
+    warning: 0.9,
+    radius: 0,
+    speed: 30,
+    height: 2.6,
+    count: 3,
+    every: 0.3,
+    note: 'Tres flechas seguidas, cada una hacia donde estás al soltarla.',
+  },
+  summonGolems: {
+    name: 'Llamar gólems',
+    damage: 0,
+    warning: 1.2,
+    radius: 0,
+    count: 2,
+    max: 3,
+    area: 20,
+    ring: 3.5,
+    note: 'Hasta 3 gólems de piedra a su alrededor.',
+  },
+  smash: {
+    name: 'Golpe al suelo',
+    damage: 100,
+    warning: 0.7,
+    radius: 2.6,
+    reach: 2,
+    note: 'Golpea el suelo delante; alejarse durante el aviso lo esquiva.',
+  },
+  fastRock: {
+    name: 'Roca rápida',
+    damage: 85,
+    warning: 0.6,
+    radius: 0,
+    speed: 30,
+    height: 3.2,
+    note: 'Roca casi el doble de rápida y más fuerte que las de siempre.',
+  },
+  lavaSlash: {
+    name: 'Tajo de lava',
+    damage: 95,
+    warning: 0.7,
+    radius: 2.4,
+    reach: 2.2,
+    burn: true,
+    note: 'El espadón da delante y el suelo arde; apartarse lo esquiva.',
+  },
+  fireRing: {
+    name: 'Anillo de fuego',
+    damage: 80,
+    warning: 0.9,
+    radius: 9,
+    width: 1.4,
+    speed: 8,
+    count: 1,
+    furyCount: 2,
+    every: 0.75,
+    burn: true,
+    note: 'Onda lenta de 9 m; enfurecido salen dos seguidas.',
+  },
+  meteorDrop: {
+    name: 'Meteorito',
+    damage: 90,
+    warning: 1,
+    radius: 2.2,
+    count: 1,
+    furyCount: 3,
+    spacing: 3.5,
+    every: 0.3,
+    burn: true,
+    note: 'Cae donde estabas al acabar el aviso; enfurecido caen tres.',
+  },
+  burningGround: {
+    name: 'Charcos de lava',
+    damage: 12,
+    warning: 0.8,
+    radius: 2.2,
+    count: 4,
+    every: 0.5,
+    duration: 5,
+    burn: true,
+    note: 'Cuatro charcos que queman durante 5 s.',
+  },
+  pulse: {
+    name: 'Pulso',
+    damage: 25,
+    warning: 0.5,
+    radius: 4.5,
+    note: 'Estallido de 4,5 m a su alrededor si estás pegado.',
+  },
+  pillars: {
+    name: 'Pilares',
+    damage: 20,
+    warning: 0.7,
+    radius: 1.3,
+    count: 6,
+    first: 2,
+    spacing: 2.2,
+    every: 0.12,
+    note: 'Fila de cristales hacia ti, uno tras otro; se esquiva de lado.',
+  },
+  shardFan: {
+    name: 'Abanico de esquirlas',
+    damage: 12,
+    warning: 0.9,
+    radius: 0,
+    speed: 16,
+    height: 2.4,
+    count: 5,
+    spread: 1,
+    note: 'Cinco esquirlas abiertas; se esquiva entre dos o de lado.',
+  },
+  lightBeam: {
+    name: 'Haz de luz',
+    damage: 35,
+    warning: 0.8,
+    radius: 2.2,
+    note: 'Te apunta 2 s, marca donde estás y cae al cabo de 0,8 s.',
+  },
+}
 
 /** Furia: con la vida en `below` (fracción de la máxima) o menos, las esperas de sus ataques se quedan en `pace`. */
 export interface FuryDef {

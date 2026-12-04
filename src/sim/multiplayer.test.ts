@@ -199,12 +199,11 @@ describe('Simulation con varios jugadores', () => {
     expect(sim.pickups.list.filter((p) => p.item === 'stone')).toHaveLength(3)
   })
 
-  it('las bayas van al inventario de quien golpea', () => {
+  it('las bayas van al inventario de quien interactúa', () => {
     const sim = withPlayers(2)
     const bush = sim.world.props.find((p) => p.kind === 'bush')!
     const look = aimAt(sim, 1, bush)
-    const events = stepAll(sim, { 0: {}, 1: { ...look, actions: [{ kind: 'swing' }] } })
-    for (let i = 0; i < impactTicks(null); i++) events.push(...stepAll(sim, { 0: {}, 1: look }))
+    const events = stepAll(sim, { 0: {}, 1: { ...look, buttons: Btn.Use } })
     expect(ofType(events, 'berryTaken')).toEqual([expect.objectContaining({ id: bush.id, by: 1 })])
     expect(sim.slot(1).inventory.count('berry')).toBe(1)
     expect(sim.slot(0).inventory.count('berry')).toBe(0)

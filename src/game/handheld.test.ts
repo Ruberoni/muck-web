@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ACTION_DURATION, actionPose, Handheld, SWING_KEYS, swingDuration, swingImpactAt, swingPhases, swingPose, type HandAction } from './handheld'
+import { ACTION_DURATION, actionPose, HOLDS, Handheld, SWING_KEYS, SWING_TWIST, swingDuration, swingImpactAt, swingPhases, swingPose, swingTwist, type HandAction } from './handheld'
 import { ITEM_NAMES, type ItemId } from '../sim/inventory'
 import { swingCooldown, weaponClass } from '../sim/tiers'
 
@@ -112,6 +112,40 @@ describe('golpe según el arma', () => {
     expect(hand.slashAngle()).toBeNull()
     hand.play('swing')
     expect(Number.isFinite(hand.slashAngle())).toBe(true)
+  })
+
+  it('las armas van cerca, apuntando al frente y giradas para enseñar la cara', () => {
+    for (const cls of ['sword', 'axe', 'pickaxe'] as const) {
+      const hold = HOLDS[cls]
+      // Más pequeñas que antes y con la punta hacia el fondo de la pantalla, no verticales ni de canto.
+      expect(hold.scale).toBeLessThanOrEqual(1.1)
+      expect(hold.tilt.x).toBeLessThan(-0.7)
+      expect(Math.abs(hold.tilt.y)).toBeGreaterThan(0)
+    }
+    // Las herramientas giran 55° al otro lado que la espada para enseñar la cara, no el canto.
+    const turn = (55 * Math.PI) / 180
+    expect(HOLDS.axe.twist).toBeCloseTo(-0.5 - turn, 6)
+    expect(HOLDS.pickaxe.twist).toBeCloseTo(-0.35 - turn, 6)
+  })
+
+  it('al golpear gira un poco la muñeca, con el máximo al pegar y cero en los extremos', () => {
+    for (const item of ['iron_sword', 'iron_axe', 'iron_pickaxe'] as const) {
+      const impact = swingImpactAt(item)
+      expect(swingTwist(item, 0)).toBe(0)
+      expect(swingTwist(item, 1)).toBe(0)
+      expect(swingTwist(item, impact)).toBeCloseTo(SWING_TWIST[weaponClass(item)], 9)
+      expect(Math.abs(swingTwist(item, impact))).toBeGreaterThan(0.1)
+    }
+    expect(swingTwist(null, 0.5)).toBe(0)
+  })
+
+  it('el giro de muñeca se aplica al objeto en el momento del golpe', () => {
+    const hand = new Handheld(1)
+    hand.setItem('iron_axe')
+    const rest = hand['twist'].rotation.y
+    hand.play('swing')
+    hand.update(swingDuration('iron_axe') * swingImpactAt('iron_axe'), 0, true)
+    expect(hand['twist'].rotation.y - rest).toBeCloseTo(SWING_TWIST.axe, 6)
   })
 
   it('no se ve la mano: solo el objeto', () => {

@@ -20,10 +20,10 @@ export const BINDABLE_ACTIONS = [
   'jump',
   'sprint',
   'attack',
-  'block',
   'use',
   'eat',
   'inventory',
+  'inventoryCamera',
   'recipes',
   'drop',
 ] as const
@@ -44,10 +44,10 @@ export const DEFAULT_BINDINGS: Readonly<Bindings> = {
   jump: 'Space',
   sprint: 'ShiftLeft|ShiftRight',
   attack: CLICK,
-  block: RIGHT_CLICK,
-  use: 'KeyE',
+  use: RIGHT_CLICK,
   eat: EAT_KEY,
   inventory: 'Tab',
+  inventoryCamera: 'KeyR',
   recipes: 'KeyC',
   drop: 'KeyQ',
 }
@@ -60,10 +60,10 @@ export const ACTION_LABELS: Record<BindableAction, string> = {
   jump: 'Saltar',
   sprint: 'Correr',
   attack: 'Golpear',
-  block: 'Bloquear',
-  use: 'Usar',
+  use: 'Interactuar',
   eat: 'Comer',
   inventory: 'Inventario',
+  inventoryCamera: 'Mirar con el inventario',
   recipes: 'Recetas',
   drop: 'Tirar',
 }
@@ -83,10 +83,10 @@ export function anyOf(codes: ReadonlySet<string>, binding: string): boolean {
 export const binds = (binding: string, code: string) => codesOf(binding).includes(code)
 
 /**
- * Si esa tecla cierra la pantalla de inventario: la cierran las mismas que la abren, y la abren la del inventario,
- * la de recetas y también la de usar (que sin nada que usar cerca abre la pantalla en vez de actuar).
+ * Si esa tecla cierra la pantalla de inventario: la cierran las mismas que la abren (la del inventario y la de
+ * recetas). Interactuar (el clic derecho) ya no la abre ni la cierra.
  */
-export const closesInventory = (b: Bindings, code: string) => binds(b.inventory, code) || binds(b.recipes, code) || binds(b.use, code)
+export const closesInventory = (b: Bindings, code: string) => binds(b.inventory, code) || binds(b.recipes, code)
 
 /**
  * Asigna `code` a `action` y se lo quita a cualquier otra: dos acciones con la misma tecla se activarían a la vez.
@@ -109,10 +109,13 @@ export function rebind(bindings: Bindings, action: BindableAction, code: string)
  */
 export function sanitizeBindings(raw: unknown): Bindings {
   const src = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
+  // Lo guardado antes de este refactor no conoce `inventoryCamera`: entonces usar era la E y bloquear el clic derecho.
+  // Ahora interactuar es el clic derecho; se migra sin arrastrar la E (que ya no abre nada).
+  const legacy = src.inventoryCamera === undefined
   const out = {} as Bindings
   const used = new Set<string>()
   for (const action of BINDABLE_ACTIONS) {
-    const stored = src[action]
+    const stored = legacy && action === 'use' ? DEFAULT_BINDINGS.use : src[action]
     const codes = codesOf(typeof stored === 'string' ? stored : DEFAULT_BINDINGS[action])
     const free = codes.filter((code) => !used.has(code))
     for (const code of free) used.add(code)

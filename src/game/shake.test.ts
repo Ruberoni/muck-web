@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CameraShake } from './shake'
+import { CameraShake, strikePunch } from './shake'
 
 /** Lo más que se aparta la cámara en una sacudida a `distance` metros. */
 function strongest(distance: number) {
@@ -29,5 +29,24 @@ describe('sacudida de la cámara', () => {
     shake.start(1)
     for (let i = 0; i < 120; i++) shake.update(1 / 60)
     expect(shake.update(1 / 60)).toEqual({ x: 0, y: 0 })
+  })
+
+  it('un golpe mueve la cámara un instante y la deja en su sitio', () => {
+    const shake = new CameraShake()
+    shake.punch(0.03)
+    let most = 0
+    for (let i = 0; i < 20; i++) {
+      const { x, y } = shake.update(1 / 60)
+      most = Math.max(most, Math.abs(x), Math.abs(y))
+    }
+    expect(most).toBeGreaterThan(0)
+    expect(shake.update(1 / 60)).toEqual({ x: 0, y: 0 })
+  })
+
+  it('un jefe mueve menos que un mob común, y lo resistido menos que lo normal', () => {
+    expect(strikePunch(true, 'sword')).toBeLessThan(strikePunch(false, 'sword'))
+    expect(strikePunch(false, 'hand')).toBeLessThan(strikePunch(false, 'sword'))
+    expect(strikePunch(false, 'sword', 'resisted')).toBeLessThan(strikePunch(false, 'sword', 'normal'))
+    expect(strikePunch(false, 'sword', 'effective')).toBeGreaterThan(strikePunch(false, 'sword', 'normal'))
   })
 })

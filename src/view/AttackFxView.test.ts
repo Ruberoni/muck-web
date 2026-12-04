@@ -261,14 +261,20 @@ describe('los golpes del jugador (impact)', () => {
     expect(kinds(iron)).toContain('spark')
   })
 
-  it('a un enemigo la espada le deja un tajo; el hacha, un golpe sordo sin tajo', () => {
+  it('a un enemigo la espada le deja un tajo corto; el hacha, solo un chispazo', () => {
     const sword = new AttackFxView(mulberry32(3))
     sword.impact({ ...at, material: 'creature', tool: 'sword', slash: 0.4 })
     expect(kinds(sword)).toContain('cut')
+    expect(kinds(sword)).not.toContain('star')
+    expect(kinds(sword)).not.toContain('spark')
     const axe = new AttackFxView(mulberry32(3))
     axe.impact({ ...at, material: 'creature', tool: 'axe' })
     expect(kinds(axe)).not.toContain('cut')
-    expect(kinds(axe)).toContain('glow')
+    expect(kinds(axe)).toContain('spark')
+    expect(kinds(axe)).not.toContain('glow')
+    const hand = new AttackFxView(mulberry32(3))
+    hand.impact({ ...at, material: 'creature', tool: 'hand' })
+    expect(hand.live).toBe(0)
   })
 
   it('sin daño (falta la herramienta) solo es un golpe seco: no salta nada', () => {
@@ -278,13 +284,25 @@ describe('los golpes del jugador (impact)', () => {
   })
 
   it('pocas piezas, que salen donde pega y se van enseguida', () => {
-    for (const material of ['wood', 'stone', 'iron', 'mithril', 'crystal', 'creature', 'rockCreature'] as const) {
+    for (const material of ['wood', 'stone', 'iron', 'mithril', 'crystal'] as const) {
       const view = new AttackFxView(mulberry32(5))
       view.impact({ ...at, material, tool: 'axe', canopy: 33 })
       expect(view.live, material).toBeGreaterThan(2)
       expect(view.live, material).toBeLessThan(30)
       for (const mesh of view.group.children) expect(mesh.position.distanceTo(new THREE.Vector3(0, 30, 0)), material).toBeLessThan(5)
       play(view, 1.6)
+      expect(view.live, material).toBe(0)
+    }
+  })
+
+  it('a un enemigo apenas le salta nada', () => {
+    for (const material of ['creature', 'rockCreature', 'woodCreature'] as const) {
+      const view = new AttackFxView(mulberry32(5))
+      view.impact({ ...at, material, tool: 'axe', canopy: 33 })
+      expect(view.live, material).toBeGreaterThan(0)
+      expect(view.live, material).toBeLessThanOrEqual(1)
+      for (const mesh of view.group.children) expect(mesh.position.distanceTo(new THREE.Vector3(0, 30, 0)), material).toBeLessThan(2)
+      play(view, 1.2)
       expect(view.live, material).toBe(0)
     }
   })

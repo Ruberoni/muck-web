@@ -3,13 +3,13 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { DEFAULT_ISLAND, type Island } from '../sim/world/island'
 import { enemyFloor } from '../sim/world/terrain'
 import { ENEMY_BODY_LIFT, ENEMY_BODY_RADIUS, ENEMY_BODY_SCALE } from '../sim/aim'
-import { ENEMY_DEFS, enemyScale, type EnemyType, type HitEfficacy, type MobLook } from '../sim/constants'
+import { ENEMY_DEFS, enemyScale, type EnemyType, type HitEfficacy, type MobLook, type WeaponClass } from '../sim/constants'
 import type { ChargeState, EnemyData } from '../sim/enemies'
 import type { SimEventData } from '../sim/events'
+import type { Impact } from './AttackFxView'
 import { ENEMY_MODELS, type EnemyModelSource } from './enemyModels'
 import { EnemyRig } from './EnemyRig'
 
-const HURT_FLASH = 0.15
 const LUNGE_TIME = 0.2
 const DEATH_TIME = 0.35
 const CROUCH_SQUASH = new THREE.Vector3(1.15, 0.7, 1.15)
@@ -24,6 +24,20 @@ const SINK_TIME = 0.6
 const SINK_DEPTH = 1.2
 /** Rapidez con que la velocidad que ve el modelo sigue a la de verdad: sin saltos de un frame a otro. */
 const SPEED_SMOOTHING = 10
+/** El cuerpo reacciona a un golpe durante muy poco: se lee, pero no parece que baile. */
+const FLINCH_TIME = 0.2
+const HEAVY_FLINCH_TIME = 0.14
+/** Empujón visual (m), inclinación (rad) y squash: lo pesado se mueve mucho menos y no se deforma. */
+const FLINCH_PUSH = 0.1
+const HEAVY_FLINCH_PUSH = 0.03
+const FLINCH_TILT = (7 * Math.PI) / 180
+const HEAVY_FLINCH_TILT = (1.5 * Math.PI) / 180
+const FLINCH_SQUASH = 0.05
+/** Lo que empuja cada herramienta y lo que suma la eficacia del golpe. */
+const FLINCH_FORCE: Record<WeaponClass, number> = { hand: 0.7, sword: 1, axe: 1.15, pickaxe: 1.15 }
+const FLINCH_EFFICACY: Record<HitEfficacy, number> = { effective: 1.2, normal: 1, resisted: 0.6 }
+/** La escala del trasgo: un perro reacciona menos y un Coloso ya entra por pesado. */
+const FLINCH_REFERENCE_SCALE = 1.25
 
 // El cuerpo es también la hitbox (sim/aim.ts).
 const bodyGeometry = new THREE.IcosahedronGeometry(ENEMY_BODY_RADIUS, 0)
@@ -162,14 +176,21 @@ interface EnemyModel {
   yaw: number
   /** Segundos andando: fase del bote. */
   walk: number
-  hurt: number
-  /** El destello que toca mientras dura `hurt`. */
-  efficacy: HitEfficacy
   lunge: number
   /** Por dónde va su embestida (agachado avisa, y cargando va inclinado) o su lanzamiento (con la roca en alto, también avisa). */
   charge: ChargeState
   /** Retroceso tras un golpe: no bota mientras dura. */
   stagger: number
+  /** Flinch visual: segundos que le quedan y lo que se desplaza, inclina y aplasta el cuerpo. */
+  flinch: number
+  flinchTotal: number
+  flinchDX: number
+  flinchDZ: number
+  flinchRX: number
+  flinchRZ: number
+  flinchSquash: number
+  /** La fuerza del flinch en curso: el golpe más fuerte manda y los demás no se suman. */
+  flinchAmp: number
   /** Mientras se desvanece al morir; null si sigue vivo. */
   dying: number | null
 }
@@ -196,8 +217,6 @@ export class EnemyView {
         case 'enemyHit': {
           const model = this.models.get(e.id)
           if (model) {
-            model.hurt = HURT_FLASH
-            model.efficacy = e.efficacy
             // Si lo ha aguantado (sin empujón), sigue andando.
             if (e.kx !== 0 || e.kz !== 0) {
               model.stagger = ENEMY_DEFS[model.type].stagger
@@ -221,11 +240,6 @@ export class EnemyView {
           if (model?.rig?.has(e.attack)) model.rig.play(e.attack, 1, true)
           break
         }
-        case 'enemyDied': {
-          const model = this.models.get(e.id)
-          if (model) model.hurt = HURT_FLASH
-          break
-        }
         case 'enemyCharge': {
           const model = this.models.get(e.id)
           if (!model) break
@@ -245,6 +259,38 @@ export class EnemyView {
         }
       }
     }
+  }
+
+  /**
+   * Un golpe le ha dado: el cuerpo reacciona aunque no se aturda (los jefes y el gólem no se empujan de verdad).
+   * `nx`/`nz` miran hacia quien golpea; el empujón va al contrario. Lo pesado se mueve menos y no se aplasta.
+   */
+  struck(id: number, hit: Pick<Impact, 'nx' | 'nz' | 'tool' | 'efficacy'>) {
+    const model = this.models.get(id)
+    if (!model || model.dying !== null) return
+    const heavy = ENEMY_DEFS[model.type].stagger <= 0
+    const force = FLINCH_FORCE[hit.tool] * FLINCH_EFFICACY[hit.efficacy ?? 'normal']
+    const size = heavy ? 1 : Math.min(1.8, Math.max(0.6, enemyScale(model.type, model.look) / FLINCH_REFERENCE_SCALE))
+    const amp = (heavy ? HEAVY_FLINCH_PUSH : FLINCH_PUSH) * force * size
+    // Dos golpes en el mismo paso no se suman ni se pisan: se queda el más fuerte.
+    if (model.flinch > 0 && amp <= model.flinchAmp) return
+    const cos = Math.cos(model.yaw)
+    const sin = Math.sin(model.yaw)
+    const dx = -hit.nx
+    const dz = -hit.nz
+    // La misma dirección, en el espacio del modelo: inclinarse hacia donde lo empujan.
+    const localX = dx * cos - dz * sin
+    const localZ = dx * sin + dz * cos
+    const len = Math.hypot(localX, localZ) || 1
+    const tilt = (heavy ? HEAVY_FLINCH_TILT : FLINCH_TILT) * force
+    model.flinch = heavy ? HEAVY_FLINCH_TIME : FLINCH_TIME
+    model.flinchTotal = model.flinch
+    model.flinchDX = dx * amp
+    model.flinchDZ = dz * amp
+    model.flinchRX = (localZ / len) * tilt
+    model.flinchRZ = -(localX / len) * tilt
+    model.flinchSquash = heavy ? 0 : FLINCH_SQUASH
+    model.flinchAmp = amp
   }
 
   /** Por frame: coloca los modelos entre el paso anterior y el actual (alpha = 1: posición simulada). */
@@ -273,9 +319,10 @@ export class EnemyView {
         model.rig?.die()
       }
       model.rig?.update(dt, model.speed)
-      model.hurt = Math.max(0, model.hurt - dt)
       model.lunge = Math.max(0, model.lunge - dt)
       model.stagger = Math.max(0, model.stagger - dt)
+      model.flinch = Math.max(0, model.flinch - dt)
+      if (model.flinch === 0) model.flinchAmp = 0
       if (model.dying !== null) {
         model.dying -= dt
         if (model.dying <= 0) {
@@ -326,7 +373,7 @@ export class EnemyView {
       object.add(held)
     }
     this.group.add(object)
-    const model: EnemyModel = { type, look: mobLook, object, rig: null, speed: 0, body, held, x, z, yaw: 0, walk: 0, hurt: 0, efficacy: 'normal', lunge: 0, charge: 'idle', stagger: 0, dying: null }
+    const model: EnemyModel = { type, look: mobLook, object, rig: null, speed: 0, body, held, x, z, yaw: 0, walk: 0, lunge: 0, charge: 'idle', stagger: 0, flinch: 0, flinchTotal: 1, flinchDX: 0, flinchDZ: 0, flinchRX: 0, flinchRZ: 0, flinchSquash: 0, flinchAmp: 0, dying: null }
     this.models.set(id, model)
     return model
   }
@@ -358,7 +405,8 @@ export class EnemyView {
     if (model.held) model.held.visible = charge === 'aim'
     const look = LOOKS[model.type]
     const warning = charge === 'crouch' || charge === 'aim'
-    model.body.material = warning ? look.flashes.normal : charge === 'dazed' ? look.flashes.effective : model.hurt > 0 ? look.flashes[model.efficacy] : look.material
+    model.body.material = warning ? look.flashes.normal : charge === 'dazed' ? look.flashes.effective : look.material
+    this.placeFlinch(model, o)
   }
 
   /** Con modelo: las animaciones hacen el resto; aquí solo dónde está, su tamaño, cómo se hunde al morir y su destello. */
@@ -370,6 +418,23 @@ export class EnemyView {
     o.rotation.set(0, yaw, 0)
     o.scale.setScalar(enemyScale(model.type, model.look))
     const { charge } = model
-    rig.setFlash(charge === 'crouch' || charge === 'aim' ? 'warn' : charge === 'dazed' ? 'effective' : model.hurt > 0 ? model.efficacy : null)
+    rig.setFlash(charge === 'crouch' || charge === 'aim' ? 'warn' : charge === 'dazed' ? 'effective' : null)
+    this.placeFlinch(model, o)
+  }
+
+  /** El golpe recibido, sumado a lo que ya esté haciendo el cuerpo: sale y vuelve en una curva suave. */
+  private placeFlinch(model: EnemyModel, o: THREE.Group) {
+    if (model.flinch <= 0 || model.dying !== null) return
+    const f = Math.sin((Math.PI * (model.flinchTotal - model.flinch)) / model.flinchTotal)
+    o.position.x += model.flinchDX * f
+    o.position.z += model.flinchDZ * f
+    o.rotation.x += model.flinchRX * f
+    o.rotation.z += model.flinchRZ * f
+    if (model.flinchSquash > 0) {
+      const s = model.flinchSquash * f
+      o.scale.x *= 1 + s
+      o.scale.z *= 1 + s
+      o.scale.y *= 1 - s
+    }
   }
 }

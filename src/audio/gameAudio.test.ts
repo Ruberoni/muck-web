@@ -16,6 +16,7 @@ import {
   REMOTE_HEARING,
   listenerFor,
   STRIDE,
+  type EnemySoundInfo,
   type EnemyWalker,
   type RemoteWalker,
 } from './gameAudio'
@@ -138,6 +139,59 @@ describe('sonido', () => {
     step(swing({ kind: 'enemy', id: 0 }), { tick: 1, type: 'enemyHit', id: 0, hp: 3, kx: 1, kz: 0, by: 0, efficacy: 'normal' })
     step(swing({ kind: 'enemy', id: 0 }), { tick: 1, type: 'enemyDied', id: 0, by: 0 })
     expect(names()).toEqual(['swing', 'hitWood', 'breakWood', 'hitStone', 'breakStone', 'hitBush', 'pickup', 'hitBush', 'enemyHit', 'enemyDeath'])
+  })
+
+  it('el golpe a un enemigo lleva su tamaño y su textura, sin subir el volumen por ser grande', () => {
+    const { audio, played } = setup()
+    const info = (id: number): EnemySoundInfo => ({ type: id === 0 ? 'golem' : 'goblin' })
+    const strike = (id: number): SimEvent[] => [
+      { tick: 1, type: 'playerStrike', id: 0, item: 'stone_axe', target: { kind: 'enemy', id } },
+      { tick: 1, type: 'enemyHit', id, hp: 3, kx: 1, kz: 0, by: 0, efficacy: 'normal' },
+    ]
+    audio.events(strike(0), 0, () => 'tree', info)
+    audio.events(strike(1), 0, () => 'tree', info)
+    const hits = played.filter((p) => p.name === 'enemyHit')
+    expect(hits).toHaveLength(2)
+    expect(hits[0].options!.weight).toBe(enemyScale('golem'))
+    expect(hits[0].options!.texture).toBe('rock')
+    expect(hits[1].options!.weight).toBe(enemyScale('goblin'))
+    expect(hits[1].options!.texture).toBeUndefined()
+    // El volumen no lo pone el tamaño: lo pone la escena (aquí, el golpe principal a ganancia por defecto).
+    expect(hits[0].options!.gain ?? 1).toBe(hits[1].options!.gain ?? 1)
+  })
+
+  it('un espadazo a varios enemigos suena como mucho dos veces, y el secundario es el más grande', () => {
+    const { audio, played } = setup()
+    const types: EnemyType[] = ['goblin', 'dog', 'colossus', 'spirit']
+    const info = (id: number): EnemySoundInfo => ({ type: types[id] })
+    const events: SimEvent[] = [
+      { tick: 1, type: 'playerStrike', id: 0, item: 'stone_sword', target: { kind: 'enemy', id: 0 } },
+      ...types.map((_, id) => ({ tick: 1, type: 'enemyHit' as const, id, hp: 3, kx: 1, kz: 0, by: 0, efficacy: 'normal' as const })),
+    ]
+    audio.events(events, 0, () => 'tree', info)
+    const hits = played.filter((p) => p.name === 'enemyHit')
+    expect(hits).toHaveLength(2)
+    expect(hits[1].options!.weight).toBe(enemyScale('colossus'))
+    expect(hits[1].options!.gain).toBeLessThan(1)
+  })
+
+  it('eficaz y resistido se oyen como matiz, más bajo que el golpe', () => {
+    const { audio, played, names } = setup()
+    const info = (): EnemySoundInfo => ({ type: 'goblin' })
+    const step = (efficacy: 'effective' | 'resisted') =>
+      audio.events(
+        [
+          { tick: 1, type: 'playerStrike', id: 0, item: 'stone_sword', target: { kind: 'enemy', id: 0 } },
+          { tick: 1, type: 'enemyHit', id: 0, hp: 3, kx: 1, kz: 0, by: 0, efficacy },
+        ],
+        0,
+        () => 'tree',
+        info,
+      )
+    step('effective')
+    step('resisted')
+    expect(names()).toEqual(['enemyHit', 'hitEffective', 'enemyHit', 'hitResisted'])
+    expect(played[1].options!.gain).toBeLessThan(played[0].options!.gain ?? 1)
   })
 
   it('golpear algo que no se puede con lo que se lleva suena a clank (una roca a mano o con hacha)', () => {

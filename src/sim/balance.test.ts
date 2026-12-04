@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ENEMY_DEFS, ENEMY_TYPES, HIT_COOLDOWN, PROP_DEFS, SHELL_RESIST, SWEEP_TARGETS, WALK_SPEED, type EnemyType } from './constants'
+import { ENEMY_DEFS, ENEMY_TYPES, HIT_COOLDOWN, PROP_DEFS, SHELL_RESIST, SWEEP_TARGETS, TOOL_SWEEP_TARGETS, WALK_SPEED, type EnemyType } from './constants'
 import { BUILD_DEFS, phaseCost } from './builds'
 import { recipeById, type RecipeId } from './crafting'
 import { bossScale, enemyCapFor, spawnChance } from './enemies'
@@ -201,8 +201,9 @@ describe('equilibrio del combate: la espada, el arma más versátil', () => {
   })
 
   it.each(LEVELS)('contra 3 trasgos juntos, %s tarda al menos el doble que %s', (tool, sword) => {
-    // La espada los alcanza a los 3 con cada golpe; la herramienta va uno por uno, sin pausa entre ellos.
+    // La espada los alcanza a los 3 con cada golpe; la herramienta, como mucho a 2: el cálculo va uno por uno.
     expect(SWEEP_TARGETS).toBeGreaterThanOrEqual(3)
+    expect(TOOL_SWEEP_TARGETS).toBeLessThan(3)
     const hits = Math.ceil(ENEMY_DEFS.goblin.hp / attackDamage(tool, 'goblin'))
     const oneByOne = (hits * 3 - 1) * swingCooldown(tool)
     expect(timeToKill(sword, 'goblin')).toBeLessThanOrEqual(oneByOne / 2)

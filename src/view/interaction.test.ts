@@ -62,6 +62,11 @@ function setup() {
     }
     return landed
   }
+  /** Una pulsación de interactuar sobre lo que se tiene delante (recoger una baya o una hierba). */
+  const harvest = () => {
+    interaction.updateTarget(fighter)
+    return interaction.harvestTarget(fighter)
+  }
   /** Un paso fijo: rebrote y golpe, en el orden de Game. */
   const step = (attack: boolean) => {
     growBerries(world.props, STEP, emit)
@@ -80,7 +85,7 @@ function setup() {
     inventory.add(item, 1)
     inventory.select(inventory.slots.indexOf(item))
   }
-  return { world, view, inventory, pickups, events, interaction, viewer, fighter, aimAt, hold, once, step, onGround, reset, equip }
+  return { world, view, inventory, pickups, events, interaction, viewer, fighter, aimAt, hold, once, step, harvest, onGround, reset, equip }
 }
 
 describe('recolección', () => {
@@ -212,11 +217,11 @@ describe('bayas', () => {
     expect(visibleBerries(bush)).toBe(BERRIES_PER_BUSH)
   })
 
-  it('cada clic quita una baya y da una; el arbusto se queda', () => {
+  it('cada pulsación quita una baya y da una; el arbusto se queda', () => {
     const bush = firstBush()
     ctx.aimAt(bush)
     expect(ctx.fighter.target).toBe(bush)
-    ctx.hold(STEP)
+    expect(ctx.harvest()).toBe(true)
     expect(ctx.inventory.count('berry')).toBe(1)
     expect(ctx.pickups.list).toHaveLength(0)
     expect(bush.hp).toBe(BERRIES_PER_BUSH - 1)
@@ -229,16 +234,16 @@ describe('bayas', () => {
     const bush = firstBush()
     ctx.aimAt(bush)
     vi.spyOn(ctx.inventory, 'canAdd').mockReturnValue(false)
-    expect(ctx.once()).toEqual({ target: bush, dropped: false })
+    expect(ctx.harvest()).toBe(false)
     expect(bush.hp).toBe(BERRIES_PER_BUSH)
     expect(visibleBerries(bush)).toBe(BERRIES_PER_BUSH)
     expect(ctx.inventory.count('berry')).toBe(0)
   })
 
-  it('vaciado sigue en pie y apuntable, y más clics no dan nada', () => {
+  it('vaciado sigue en pie y apuntable, y más pulsaciones no dan nada', () => {
     const bush = firstBush()
     ctx.aimAt(bush)
-    ctx.hold(HIT_COOLDOWN * (BERRIES_PER_BUSH + 2))
+    for (let i = 0; i < BERRIES_PER_BUSH + 2; i++) ctx.harvest()
     expect(ctx.inventory.count('berry')).toBe(BERRIES_PER_BUSH)
     expect(bush.hp).toBe(0)
     expect(bush.alive).toBe(true)
@@ -249,7 +254,7 @@ describe('bayas', () => {
   it('el wobble no vuelve a mostrar las bayas recogidas', () => {
     const bush = firstBush()
     ctx.aimAt(bush)
-    ctx.hold(STEP)
+    ctx.harvest()
     ctx.view.update(0.05)
     expect(visibleBerries(bush)).toBe(BERRIES_PER_BUSH - 1)
     ctx.view.update(0.2)
@@ -259,12 +264,12 @@ describe('bayas', () => {
   it('las bayas vuelven de una en una y el arbusto vacío se llena en 6 rebrotes', () => {
     const bush = firstBush()
     ctx.aimAt(bush)
-    ctx.hold(HIT_COOLDOWN * BERRIES_PER_BUSH)
+    for (let i = 0; i < BERRIES_PER_BUSH; i++) ctx.harvest()
     expect(bush.hp).toBe(0)
-    // El primer rebrote cuenta desde la primera baya recogida, que se coge al pegar el golpe (swingImpact).
-    wait(BERRY_REGROW - HIT_COOLDOWN * BERRIES_PER_BUSH - 0.1)
+    // El primer rebrote cuenta desde la primera baya recogida, que se coge al instante.
+    wait(BERRY_REGROW - 0.1)
     expect(bush.hp).toBe(0)
-    wait(0.2 + swingImpact(null))
+    wait(0.2)
     expect(bush.hp).toBe(1)
     expect(visibleBerries(bush)).toBe(1)
     wait(BERRY_REGROW)
@@ -302,7 +307,7 @@ describe('bayas', () => {
     ctx.aimAt(rock)
     ctx.once()
     ctx.aimAt(bush)
-    ctx.once()
+    ctx.harvest()
     expect(rock.hp).toBe(rock.maxHp - 3)
 
     ctx.reset()
@@ -317,11 +322,11 @@ describe('bayas', () => {
   it('tras reset no queda ningún rebrote antiguo pendiente', () => {
     const bush = firstBush()
     ctx.aimAt(bush)
-    ctx.hold(STEP)
+    ctx.harvest()
     wait(BERRY_REGROW / 2)
     ctx.reset()
     ctx.aimAt(bush)
-    ctx.hold(STEP)
+    ctx.harvest()
     // El temporizador antiguo habría vencido aquí; el nuevo aún no.
     wait(BERRY_REGROW / 2 + 1)
     expect(bush.hp).toBe(BERRIES_PER_BUSH - 1)

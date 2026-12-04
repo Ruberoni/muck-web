@@ -24,7 +24,7 @@ export interface ToolRequirement {
  * Daño de un golpe contra un prop con el objeto en la mano (null = mano vacía); 0 = no se puede con esto.
  * Nivel 0 (árbol, arbusto): cualquier cosa sirve, y una herramienta de su familia hace su daño (si no, 1).
  * Desde el nivel 1, solo una herramienta de su familia de ese nivel o más; con cualquier otra cosa, 0.
- * Los arbustos no usan el daño: cada golpe quita una baya (Interaction.harvest).
+ * Los arbustos no usan el daño: se recogen con la tecla de interactuar, una unidad por pulsación (Interaction.harvest).
  */
 export function propDamage(item: ItemId | null, kind: PropKind): number {
   const def = PROP_DEFS[kind]

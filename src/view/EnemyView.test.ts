@@ -6,8 +6,6 @@ import { ENEMY_DEFS, ENEMY_TYPES, STEP } from '../sim/constants'
 import { EnemyView } from './EnemyView'
 import { buildTemplate, HITBOX_HEIGHT, type EnemyModelSource } from './enemyModels'
 
-const HURT = new THREE.Color('#ff3b2f')
-
 function setup() {
   const enemies = new Enemies([])
   const view = new EnemyView()
@@ -88,17 +86,19 @@ describe('EnemyView', () => {
     expect(new Set(colors).size).toBe(ENEMY_TYPES.length)
   })
 
-  it('el destello dice si el golpe fue eficaz o resistido', () => {
+  it('el golpe no cambia el color, sea eficaz o resistido, ni al morir', () => {
     const { enemies, view, frame, body } = setup()
     const e = enemies.spawnAt(10, 20)
     frame()
-    const flash = (efficacy: 'effective' | 'resisted') => {
+    const material = body().material
+    for (const efficacy of ['normal', 'effective', 'resisted'] as const) {
       view.present([{ type: 'enemyHit', id: e.id, hp: 4, kx: 0, kz: 0, by: 0, efficacy }])
       frame(0)
-      return body().material.emissive.getHexString()
+      expect(body().material, efficacy).toBe(material)
     }
-    expect(flash('effective')).toBe('ffc21f')
-    expect(flash('resisted')).toBe('8e8e8e')
+    view.present([{ type: 'enemyDied', id: e.id, by: 0 }])
+    frame(0)
+    expect(body().material).toBe(material)
   })
 
   it('antes de embestir se agacha y brilla, y embistiendo se inclina', () => {
@@ -136,30 +136,18 @@ describe('EnemyView', () => {
     expect(model().rotation.x).toBe(0)
   })
 
-  it('un golpe lo pone rojo un momento', () => {
-    const { enemies, view, frame, body } = setup()
-    const e = enemies.spawnAt(10, 20)
-    frame()
-    view.present([{ type: 'enemyHit', id: e.id, hp: 4, kx: 1, kz: 0, by: 0, efficacy: 'normal' }])
-    frame(0.05)
-    expect(body().material.emissive.equals(HURT)).toBe(true)
-    frame(0.2)
-    expect(body().material.emissive.equals(HURT)).toBe(false)
-  })
-
-  it('todos comparten material, también el del destello', () => {
+  it('todos siguen con su material propio aunque los golpeen', () => {
     const { enemies, view, frame } = setup()
     const a = enemies.spawnAt(10, 20)
     enemies.spawnAt(-10, 20)
     const c = enemies.spawnAt(0, 30)
     frame()
-    view.present([{ type: 'enemyHit', id: a.id, hp: 4, kx: 1, kz: 0, by: 0, efficacy: 'normal' }, { type: 'enemyHit', id: c.id, hp: 4, kx: 1, kz: 0, by: 0, efficacy: 'normal' }])
-    frame(0.05)
     const materials = view.group.children.map((m) => ((m as THREE.Group).children[0] as THREE.Mesh).material)
-    expect(materials[0]).toBe(materials[2])
-    expect(materials[1]).not.toBe(materials[0])
-    frame(0.2)
-    expect(new Set(view.group.children.map((m) => ((m as THREE.Group).children[0] as THREE.Mesh).material)).size).toBe(1)
+    expect(new Set(materials).size).toBe(1)
+    view.present([{ type: 'enemyHit', id: a.id, hp: 4, kx: 1, kz: 0, by: 0, efficacy: 'normal' }, { type: 'enemyHit', id: c.id, hp: 4, kx: 1, kz: 0, by: 0, efficacy: 'resisted' }])
+    frame(0.05)
+    const after = view.group.children.map((m) => ((m as THREE.Group).children[0] as THREE.Mesh).material)
+    for (const material of after) expect(material).toBe(materials[0])
   })
 
   it('al atacar se lanza hacia delante y vuelve', () => {
@@ -198,6 +186,65 @@ describe('EnemyView', () => {
     enemies.reset()
     view.reset()
     expect(view.group.children).toHaveLength(0)
+  })
+
+  it('un golpe empuja el cuerpo y lo devuelve solo a su sitio', () => {
+    const { enemies, view, frame, model } = setup()
+    const e = enemies.spawnAt(10, 20)
+    frame()
+    expect(model().position.x).toBeCloseTo(10)
+    // La normal mira hacia quien golpea: con -x, el cuerpo sale hacia +x.
+    view.struck(e.id, { nx: -1, nz: 0, tool: 'sword', efficacy: 'normal' })
+    frame(0.05)
+    expect(model().position.x).toBeGreaterThan(10.03)
+    frame(0.2)
+    expect(model().position.x).toBeCloseTo(10)
+  })
+
+  it('un jefe casi no se mueve y no se aplasta', () => {
+    const { enemies, view, frame, model } = setup()
+    const e = enemies.spawnAt(10, 20, 'golem')
+    const common = enemies.spawnAt(20, 20)
+    frame()
+    const squash = model().scale.clone()
+    const commonModel = () => view.group.children[1] as THREE.Group
+    view.struck(common.id, { nx: -1, nz: 0, tool: 'sword', efficacy: 'normal' })
+    view.struck(e.id, { nx: -1, nz: 0, tool: 'sword', efficacy: 'normal' })
+    frame(0.05)
+    const pushed = model().position.x - 10
+    const commonPushed = commonModel().position.x - 20
+    expect(pushed).toBeGreaterThan(0)
+    expect(pushed).toBeLessThan(commonPushed / 2)
+    expect(model().scale.x).toBeCloseTo(squash.x)
+    expect(model().scale.y).toBeCloseTo(squash.y)
+    expect(commonModel().scale.y).toBeLessThan(squash.y)
+  })
+
+  it('el flinch no pisa la carga ni el aturdimiento', () => {
+    const { enemies, view, frame, model } = setup()
+    const e = enemies.spawnAt(10, 20, 'giant')
+    frame()
+    view.present([{ type: 'enemyCharge', id: e.id, state: 'rush' }])
+    frame(0)
+    const lean = model().rotation.x
+    expect(lean).toBeGreaterThan(0)
+    view.struck(e.id, { nx: 0, nz: -1, tool: 'axe', efficacy: 'effective' })
+    frame(0.03)
+    frame(0.2)
+    expect(model().rotation.x).toBeCloseTo(lean)
+  })
+
+  it('reset deja los flinches a cero', () => {
+    const { enemies, view, frame, model } = setup()
+    const e = enemies.spawnAt(10, 20)
+    frame()
+    view.struck(e.id, { nx: -1, nz: 0, tool: 'sword', efficacy: 'normal' })
+    frame(0.05)
+    view.reset()
+    enemies.reset()
+    enemies.spawnAt(10, 20)
+    frame(0.05)
+    expect(model().position.x).toBeCloseTo(10)
   })
 })
 

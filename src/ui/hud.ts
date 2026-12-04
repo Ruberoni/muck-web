@@ -40,6 +40,9 @@ export class Hud {
   private boss: HTMLElement
   private bossName: HTMLElement
   private bossFill: HTMLElement
+  private bossGhost: HTMLElement
+  /** La vida que muestra el fantasma de la barra del jefe, para saber si el cambio es daño (anima) o cura (salta). */
+  private bossRatio = 1
   private root: HTMLElement
   private slots: { root: HTMLElement; icon: HTMLElement; count: HTMLElement }[] = []
   private held: HTMLElement
@@ -67,7 +70,9 @@ export class Hud {
     this.boss = el('div', 'boss', root)
     this.boss.hidden = true
     this.bossName = el('div', 'name', this.boss)
-    this.bossFill = el('div', 'fill', el('div', 'bar', this.boss))
+    const bossBar = el('div', 'bar', this.boss)
+    this.bossGhost = el('div', 'ghost', bossBar)
+    this.bossFill = el('div', 'fill', bossBar)
     this.minimap = new Minimap(root)
     this.net = new MultiplayerHud(root)
 
@@ -168,13 +173,13 @@ export class Hud {
    * Lo que se tiene delante, con `held` en la mano: nombre, barra de vida (proporcional, de ancho fijo) y qué hacer,
    * o en gris la herramienta que pide si con `held` no se le puede hacer nada ("Roca · necesita pico de madera").
    */
-  setTarget(target: Target | null, held: ItemId | null) {
+  setTarget(target: Target | null, held: ItemId | null, interactKey = 'Clic der.') {
     if (!target) return this.setPrompt('')
     const harvest = target.kind === 'enemy' ? undefined : PROP_DEFS[target.kind].harvest
     if (target.kind !== 'enemy' && harvest) {
       const { name, verb } = PROP_DEFS[target.kind]
       if (target.hp <= 0) return this.setPrompt(`${name} — ${harvest.empty}`)
-      return this.setPrompt(`${name}${target.maxHp > 1 ? ` (${target.hp})` : ''} — clic para ${verb}`)
+      return this.setPrompt(`${name}${target.maxHp > 1 ? ` (${target.hp})` : ''} — ${interactKey} para ${verb}`)
     }
     const def = target.kind === 'enemy' ? ENEMY_DEFS[target.type] : PROP_DEFS[target.kind]
     const need = target.kind === 'enemy' ? null : missingTool(held, target.kind)
@@ -247,11 +252,24 @@ export class Hud {
   setBoss(boss: { name: string; hp: number; maxHp: number } | null) {
     const key = boss ? `${boss.name}|${boss.hp}|${boss.maxHp}` : ''
     if (key === this.last.boss) return
+    const prev = this.last.boss
     this.last.boss = key
     this.boss.hidden = !boss
     if (!boss) return
+    const ratio = boss.hp / boss.maxHp
     this.bossName.textContent = boss.name
-    this.bossFill.style.transform = `scaleX(${boss.hp / boss.maxHp})`
+    this.bossFill.style.transform = `scaleX(${ratio})`
+    // El fantasma se queda atrás y se apaga solo: así cada golpe se lee. Si es otro jefe o sube (cura, reaparición),
+    // salta sin animar para no mentir.
+    if (prev.startsWith(`${boss.name}|`) && ratio < this.bossRatio) {
+      this.bossGhost.style.transform = `scaleX(${ratio})`
+    } else {
+      this.bossGhost.classList.add('jump')
+      this.bossGhost.style.transform = `scaleX(${ratio})`
+      void this.bossGhost.offsetWidth
+      this.bossGhost.classList.remove('jump')
+    }
+    this.bossRatio = ratio
   }
 
   private flashText(element: HTMLElement, text: string) {

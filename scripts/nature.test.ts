@@ -4,9 +4,11 @@ import { BUSH_LIFT, BUSH_RADIUS, BUSH_SQUASH, FOLIAGE_BASE, FOLIAGE_HEIGHT, FOLI
 import { DECOR_MODELS } from '../src/view/DecorView'
 import { MODEL_PIECES } from '../src/view/PropView'
 
-const PATH = 'public/models/nature/nature.glb'
-/** Se descarga entero al empezar: que no pese. */
+const NATURE_PATH = 'public/models/nature/nature.glb'
+const GRASS_PATH = 'public/models/nature/grass.glb'
+/** Se descargan enteros al empezar: que no pesen. */
 const MAX_BYTES = 512 * 1024
+const MAX_GRASS_BYTES = 64 * 1024
 
 interface Gltf {
   nodes: { name: string; mesh: number }[]
@@ -14,24 +16,31 @@ interface Gltf {
   accessors: { count: number; min?: number[]; max?: number[] }[]
 }
 
-let parsed: Gltf | null = null
+const parsed = new Map<string, Gltf>()
 
-/** El JSON del `.glb`, leído una vez: cada pieza lo consulta. */
-const gltf = (): Gltf => {
-  if (parsed) return parsed
-  const file = readFileSync(PATH)
-  expect(file.toString('ascii', 0, 4)).toBe('glTF')
-  return (parsed = JSON.parse(file.toString('utf8', 20, 20 + file.readUInt32LE(12))))
+/** El JSON de un `.glb`, leído una vez por archivo. */
+function gltf(path: string): Gltf {
+  let json = parsed.get(path)
+  if (!json) {
+    const file = readFileSync(path)
+    expect(file.toString('ascii', 0, 4)).toBe('glTF')
+    json = JSON.parse(file.toString('utf8', 20, 20 + file.readUInt32LE(12)))
+    parsed.set(path, json!)
+  }
+  return json
 }
 
-/** La caja y los triángulos de la pieza `name`. */
+/** La caja y los triángulos de la pieza `name`, en cualquiera de los dos glb. */
 function piece(name: string) {
-  const json = gltf()
-  const node = json.nodes.find((n) => n.name === name)
-  if (!node) return null
-  const [primitive] = json.meshes[node.mesh].primitives
-  const position = json.accessors[primitive.attributes.POSITION]
-  return { min: position.min!, max: position.max!, triangles: json.accessors[primitive.indices].count / 3, attributes: Object.keys(primitive.attributes).sort() }
+  for (const path of [NATURE_PATH, GRASS_PATH]) {
+    const json = gltf(path)
+    const node = json.nodes.find((n) => n.name === name)
+    if (!node) continue
+    const [primitive] = json.meshes[node.mesh].primitives
+    const position = json.accessors[primitive.attributes.POSITION]
+    return { min: position.min!, max: position.max!, triangles: json.accessors[primitive.indices].count / 3, attributes: Object.keys(primitive.attributes).sort() }
+  }
+  return null
 }
 
 describe('los modelos de naturaleza', () => {
@@ -40,12 +49,24 @@ describe('los modelos de naturaleza', () => {
       expect(piece(name), name).not.toBeNull()
       expect(piece(name)!.attributes, name).toEqual(['COLOR_0', 'POSITION'])
     }
-    expect(statSync(PATH).size).toBeLessThan(MAX_BYTES)
+    expect(statSync(NATURE_PATH).size).toBeLessThan(MAX_BYTES)
+    expect(statSync(GRASS_PATH).size).toBeLessThan(MAX_GRASS_BYTES)
     expect(existsSync('public/models/nature/LICENSE.txt')).toBe(true)
   })
 
+  it('el césped nuevo está apoyado en el suelo y tiene la altura de su material', () => {
+    for (const name of ['grass_2d', 'grass_2a', 'grass_2c']) {
+      const { min, max } = piece(name)!
+      expect(min[1], name).toBeGreaterThanOrEqual(-0.01)
+      expect(max[1], name).toBeLessThanOrEqual(0.51)
+    }
+    const cover = piece('forest_cover')!
+    expect(cover.min[1]).toBeGreaterThanOrEqual(-0.01)
+    expect(cover.max[1]).toBeLessThanOrEqual(0.31)
+  })
+
   it('la versión de lejos tiene menos triángulos', () => {
-    const fars = gltf().nodes.filter((n) => n.name.endsWith('_far'))
+    const fars = gltf(NATURE_PATH).nodes.filter((n) => n.name.endsWith('_far'))
     expect(fars.length).toBeGreaterThan(0)
     for (const { name } of fars) expect(piece(name)!.triangles, name).toBeLessThan(piece(name.replace(/_far$/, ''))!.triangles)
   })

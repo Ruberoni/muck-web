@@ -2,7 +2,7 @@ import { ENEMY_DEFS, type EnemyType } from '../sim/constants'
 import { DEFAULT_ISLAND, type Island } from '../sim/world/island'
 import { isLit, type StationState } from '../sim/stations'
 import type { StructureKind } from '../sim/structures'
-import { biomeBlend, DEEP, terrainColor } from '../world/ground'
+import { DEEP, terrainColorAt } from '../world/ground'
 
 /** Radio del mundo (en unidades) que cabe entre el centro y el borde del minimapa. */
 export const VIEW_RADIUS = 75
@@ -130,7 +130,7 @@ function renderIsland(island: Island): HTMLCanvasElement {
       const h = island.heightAt(x, z)
       // Pendiente aproximada: mismo umbral que la malla (normal.y < 0.8 ⇔ pendiente > 0.75).
       const slope = Math.hypot(island.heightAt(x + unit, z) - h, island.heightAt(x, z + unit) - h) / unit
-      const [r, g, b] = terrainColor(h, slope > 0.75, biomeBlend(island, x, z, h))
+      const [r, g, b] = terrainColorAt(island, x, z, h, slope > 0.75)
       const k = (j * size + i) * 4
       image.data[k] = r
       image.data[k + 1] = g

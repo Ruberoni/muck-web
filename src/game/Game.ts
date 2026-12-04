@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { GameAudio, listenerFor } from '../audio/gameAudio'
+import { GameAudio, listenerFor, type EnemySoundInfo } from '../audio/gameAudio'
 import { Sound } from '../audio/sound'
 import { createScene, updateSky, type Sky } from '../scene'
 import { PropView } from '../view/PropView'
@@ -10,7 +10,7 @@ import { PickupView } from '../view/PickupView'
 import { MeteorView } from '../view/MeteorView'
 import { SpawnSmokeView } from '../view/SpawnSmokeView'
 import { HazardView } from '../view/HazardView'
-import { AttackFxView } from '../view/AttackFxView'
+import { AttackFxView, type Impact } from '../view/AttackFxView'
 import { ProjectileView } from '../view/ProjectileView'
 import { StructureView } from '../view/StructureView'
 import { autoSkin } from '../net/skins'
@@ -47,20 +47,21 @@ import { isLitCampfire, placeableOf, structureSpot, warmAt, type Structure, type
 import { warmHeals } from '../sim/survival'
 import { CONSUMABLE_DEFS, ENEMY_DEFS, EYE_HEIGHT, HEALTH_MAX, HUNGER_MAX, MAX_FRAME_DT, MAX_STEPS_PER_FRAME, MOUSE_SENSITIVITY, STAMINA_MAX, STEP, WADE_DEPTH, type EnemyType } from '../sim/constants'
 import { inputButtons, type ActionData } from '../sim/commands'
-import { aimedStation, CLIENT_STATION_RANGE, clientCraftWorld, nearestProcessor, sendableActions } from '../ui/recipes'
+import { aimedStation, CLIENT_STATION_RANGE, clientCraftWorld, sendableActions } from '../ui/recipes'
 import { missingTool, swingFeedback } from '../ui/tools'
 import { enemyChest, enemyImpact, propImpact, rayTo, type Ray, type StruckEnemy } from '../view/strikeImpact'
 import { hitEfficacy } from '../sim/tiers'
 import type { PropKind } from '../sim/props'
 import { Handheld } from './handheld'
-import { CameraShake } from './shake'
+import { CameraShake, strikePunch } from './shake'
 import { Daze } from './daze'
-import { Input, RIGHT_CLICK } from './input'
-import { holdsFood, stepActions, type InventoryFocus } from './actions'
+import { Input } from './input'
+import { harvestable, holdsFood, interactActions, stepActions, type InventoryFocus } from './actions'
 import { anyOf, bindingLabel } from './bindings'
-import { acceptsKeys, afterLockChange, escapeResumes, inGame, POINTER_LOCK_COOLDOWN_MS, showsCrosshair, type GameState } from './states'
+import { acceptsKeys, afterLockChange, escapeResumes, inGame, POINTER_LOCK_COOLDOWN_MS, rotatesCamera, showsCrosshair, type GameState } from './states'
 import { loadSettings, saveSettings, SETTING_RANGES, type Settings } from './settings'
-import { interpolate, NO_INPUT, rotatePlayer, type PlayerInput, type Vec3 } from '../sim/player'
+import { interpolate, NO_INPUT, rotatePlayer, type PlayerInput } from '../sim/player'
+import { splitRects } from './splitLayout'
 import type { PlayerSlot, Simulation } from '../sim/Simulation'
 import { LocalSession, type Session } from '../net/session'
 import type { NetSession } from '../net/netSession'
@@ -71,6 +72,11 @@ import { pickNameTags, type PlayerRow } from '../ui/multiplayerHud'
 import { playerCss } from '../ui/playerColor'
 
 export type { GameState } from './states'
+
+/** Con `prefers-reduced-motion` no se mueve la cámara: el golpe se sigue viendo y oyendo. */
+function systemReducedMotion(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+}
 
 /** Fase hasta la que la luna sigue asomando tras el amanecer (y aún es la de la noche anterior). */
 const MOON_SETTING = 0.05
@@ -116,6 +122,12 @@ const REMOTE_GROUNDED = 0.2
 const SPECTATOR_BACK = 3.5
 const SPECTATOR_UP = 0.9
 const SPECTATOR_TURN = 5
+
+/** Solo desarrollo: con `?noaa=1` el contexto se crea sin MSAA (es un atributo que no se puede cambiar después). */
+function devAntialias(wanted: boolean): boolean {
+  if (!import.meta.env.DEV) return wanted
+  return wanted && new URLSearchParams(location.search).get('noaa') !== '1'
+}
 
 /**
  * El cliente: convierte la entrada en comandos para la sesión y dibuja, suena y muestra lo que pasa.
@@ -175,11 +187,25 @@ export class Game {
   state: GameState = 'menu'
   /** Con reloj manual, la simulación solo avanza con advance() (debug y pruebas). */
   manualClock = false
+  /** Escala de tiempo de la partida local (1 normal, 0.5 lento, 0 pausa). Inerte por defecto. */
+  timeScale = 1
+  /** Gancho de solo lectura para la arena de desarrollo: recibe cada tanda de eventos presentada. */
+  onEvents: ((events: readonly SimEvent[]) => void) | null = null
   inputOverride: Partial<PlayerInput> | null = null
   attackOverride: boolean | null = null
   useOverride: boolean | null = null
   /** Al cambiar de estado o de partida (el lobby se rehace). */
   onchange: (() => void) | null = null
+  /**
+   * Solo desarrollo: con 2–4, dibuja esa cantidad de vistas en los rectángulos de `splitRects` en lugar de la
+   * vista única. Sirve para medir el coste de la pantalla dividida antes de implementarla (ver `debugSplit.ts`).
+   */
+  splitPreview: number | null = null
+  /** Metros a los que se separan entre sí las cámaras de prueba. */
+  splitSpread = 30
+  /** Un solo pase de sombras por frame (lo que se recomienda); con `false`, uno por vista (el caso malo). */
+  splitShadowOnce = true
+  private splitCameras: THREE.PerspectiveCamera[] = []
 
   private sky: Sky
   private water: THREE.Mesh
@@ -225,6 +251,8 @@ export class Game {
   private pausedAt = 0
   /** La estación cuyas ranuras enseña la pantalla de inventario (null: las recetas). */
   private openStationId: number | null = null
+  /** Con el inventario abierto, se mantiene `R`: el ratón gira la cámara y no toca la pantalla. */
+  private inventoryLook = false
   private projected = new THREE.Vector3()
   /** El `generation` de la sesión en red que ya refleja la vista (sube al reconectar). */
   private netGeneration = 0
@@ -240,7 +268,7 @@ export class Game {
   constructor(container: HTMLElement) {
     // El MSAA es un atributo del contexto WebGL y no se puede cambiar con él ya creado: por eso el ajuste del
     // panel se guarda y se aplica al recargar la página, no al momento.
-    this.renderer = new THREE.WebGLRenderer({ antialias: this.settings.antialias })
+    this.renderer = new THREE.WebGLRenderer({ antialias: devAntialias(this.settings.antialias) })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.setSize(window.innerWidth, window.innerHeight)
     this.renderer.shadowMap.enabled = true
@@ -292,6 +320,8 @@ export class Game {
     this.hud.inventory.onclose = () => this.closeInventory()
     // Esc no es un gesto que permita recapturar el ratón: se queda en pausa.
     this.hud.inventory.onescape = () => this.setState('paused')
+    // Mantener la tecla de mirar con el inventario abierto: la cámara gira sin tocar la pantalla.
+    this.hud.inventory.onlook = (on) => this.setInventoryLook(on)
     this.bindInventory()
     this.sound.setVolume(this.settings.volume)
     this.hud.setInMenu(this.state === 'menu')
@@ -310,7 +340,21 @@ export class Game {
       isPlaying: () => this.state === 'playing',
       acceptsKeys: () => acceptsKeys(this.state),
       keepsKeys: () => this.state === 'inventory',
-      onLockChange: (locked) => {
+      onLockChange: (locked, purpose) => {
+        // En modo cámara del inventario (`R`) se captura el ratón para girar sin topes: capturarlo no cierra la
+        // pantalla. Si se concede tarde (ya se soltó `R`), tampoco: se suelta y se sigue en el inventario.
+        if (locked && this.state === 'inventory' && purpose === 'camera') {
+          if (this.inventoryLook) return
+          document.exitPointerLock()
+          return
+        }
+        // Si la captura del modo cámara se pierde con `R` aún pulsada (Esc del navegador), se deja de mirar para no
+        // quedarse avisando. Sin captura, el ratón vuelve a la pantalla.
+        if (!locked && this.state === 'inventory' && this.inventoryLook) {
+          this.setInventoryLook(false)
+          this.hud.inventory.cancelCamera()
+          return
+        }
         const next = afterLockChange(this.state, locked)
         if (next) this.setState(next)
         // Muerto con un jugador la pantalla final necesita el ratón suelto para sus botones.
@@ -417,8 +461,10 @@ export class Game {
     // Al abrir el inventario se sigue andando con lo que se mantiene pulsado; lo demás se olvida.
     if (state === 'inventory' && this.state === 'playing') this.input.clearActions()
     else if (state !== 'playing') this.input.clear()
+    // Al salir del inventario se deja de mirar con `R`, aunque la tecla siga pulsada.
+    if (state !== 'inventory' && this.inventoryLook) this.setInventoryLook(false)
     if (!inGame(state)) this.hud.net.closeChat()
-    this.hud.setCrosshair(showsCrosshair(state))
+    this.hud.setCrosshair(showsCrosshair(state, this.inventoryLook))
     this.hud.setInMenu(state === 'menu')
     // En red la pausa es solo local: el jugador pasa a ausente y la partida sigue. El espectador y el inventario
     // siguen conectados.
@@ -530,23 +576,15 @@ export class Game {
   }
 
   /**
-   * Abre la pantalla de inventario con las casillas o las recetas a la vista y suelta el ratón; jugando, y con un
-   * jugador o en una sala.
+   * Clic derecho mirando a una estación: la abre. Las de procesar enseñan sus ranuras; la mesa, el yunque y el
+   * mercader, lo suyo. Devuelve si la ha abierto.
    */
-  /**
-   * Clic derecho con una estación delante: la abre en vez de comer. Las de procesar enseñan sus ranuras; la mesa y el
-   * yunque, sus recetas. Devuelve las pulsaciones que quedan.
-   */
-  private openStation(presses: ReadonlySet<string>, pos: Vec3, yaw: number): ReadonlySet<string> {
-    if (!presses.has(RIGHT_CLICK) || this.state !== 'playing') return presses
-    const station = aimedStation(this.sim.structures.list, pos, yaw, CLIENT_STATION_RANGE)
-    if (!station) return presses
+  private openStation(station: Structure | null): boolean {
+    if (!station || this.state !== 'playing') return false
+    this.openStationId = station.id
     const opens = station.station !== undefined || station.shop !== undefined
-    this.openStationId = opens ? station.id : null
     this.openInventory(opens ? 'slots' : 'recipes')
-    const left = new Set(presses)
-    left.delete(RIGHT_CLICK)
-    return left
+    return true
   }
 
   openInventory(focus: InventoryFocus = 'slots') {
@@ -555,6 +593,15 @@ export class Game {
     this.setState('inventory')
     this.hud.inventory.focus(focus)
     if (this.input.locked) document.exitPointerLock()
+  }
+
+  /** Con el inventario abierto, `R` mantenido: el ratón gira la cámara y no toca la pantalla. */
+  private setInventoryLook(on: boolean, keepLock = false) {
+    const next = on && this.state === 'inventory'
+    if (next === this.inventoryLook) return
+    this.inventoryLook = next
+    this.input.setCameraLook(next, keepLock)
+    this.hud.setCrosshair(showsCrosshair(this.state, next))
   }
 
   /**
@@ -566,7 +613,15 @@ export class Game {
    */
   closeInventory() {
     if (this.state !== 'inventory') return
+    // Si `R` tenía el ratón capturado, se reutiliza para volver a jugar: soltarlo y volver a pedirlo en el mismo
+    // gesto puede fallar (el navegador aún no ha procesado la salida de la captura).
+    const keepingLock = this.inventoryLook && this.input.locked
+    if (this.inventoryLook) this.setInventoryLook(false, keepingLock)
     this.sound.unlock()
+    if (keepingLock) {
+      this.setState('playing')
+      return
+    }
     void this.input.requestLock().then((ok) => {
       if (ok || this.state !== 'inventory') return
       this.setState('paused')
@@ -600,13 +655,14 @@ export class Game {
 
   /** Un frame: lo llama el navegador; con la ventana tapada no lo hace, y las pruebas lo mueven a mano (`__debug.frames`). */
   frame(time: number) {
-    const dt = this.lastTime === null ? 0 : Math.min((time - this.lastTime) / 1000, MAX_FRAME_DT)
+    let dt = this.lastTime === null ? 0 : Math.min((time - this.lastTime) / 1000, MAX_FRAME_DT)
     this.lastTime = time
 
-    // El ratón se aplica por frame (a la frecuencia del monitor), no por paso fijo.
+    // El ratón se aplica por frame (a la frecuencia del monitor), no por paso fijo. Con el inventario abierto solo
+    // gira si se mantiene `R` (modo cámara): el resto del tiempo el ratón es de la pantalla.
     const { dx, dy } = this.input.consumeMouse()
     const sensitivity = MOUSE_SENSITIVITY * this.settings.sensitivity
-    if (this.state === 'playing') rotatePlayer(this.look, -dx * sensitivity, -dy * sensitivity)
+    if (rotatesCamera(this.state, this.inventoryLook)) rotatePlayer(this.look, -dx * sensitivity, -dy * sensitivity)
 
     const { net } = this
     if (net) {
@@ -637,6 +693,8 @@ export class Game {
       return
     }
 
+    // En local la escala de tiempo de la arena (1 normal, 0.5 lento, 0 pausa) solo afecta al avance.
+    dt *= this.timeScale
     // Con el inventario abierto la isla sigue: solo se para en el menú, en pausa o muerto.
     if (inGame(this.state) && !this.manualClock) {
       this.acc += dt
@@ -699,32 +757,37 @@ export class Game {
       events = this.session.step({ buttons: inputButtons(input, false, false), yaw, pitch }, sendable(this.queued.splice(0)))
     } else {
       const input = this.inputOverride ? { ...NO_INPUT, ...this.inputOverride } : this.input.state()
-      // El clic derecho mantenido bloquea con el escudo puesto, salvo con comida en la mano (entonces come).
+      const bindings = this.settings.bindings
       const shield = inventory.equipped.shield !== null
-      input.block &&= shield && !holdsFood(inventory.selectedItem)
-      const presses = this.openStation(this.input.takePresses(), player.pos, yaw)
+      const food = holdsFood(inventory.selectedItem)
+      const presses = this.input.takePresses()
+      const pressed = anyOf(presses, bindings.use)
+      const held = this.useOverride ?? this.input.isBindingDown(bindings.use)
+      // Prioridad del clic derecho: recoger la planta apuntada, abrir la estación apuntada y, si no, usar/bloquear/comer.
+      const harvest = harvestable(this.slot.target)
+      const station = aimedStation(this.sim.structures.list, player.pos, yaw, CLIENT_STATION_RANGE)
+      const openedStation = pressed && !harvest ? this.openStation(station) : false
       const usable = usableNear(this.sim.structures.list, player.pos) !== null
+      const right = interactActions({ held, pressed, harvest, usable, station: station !== null, openedStation, shield, food })
+      // Con el escudo arriba se bloquea; el clic derecho ya no come por su cuenta.
+      input.block = right.block
       const { actions, inventory: openInventory } = stepActions(this.queued.splice(0), {
         presses,
         wheel: this.input.takeWheel(),
         selected: inventory.selected,
         slots: inventory.slots,
         clickSwings: this.attackOverride === null,
-        usable,
-        shield,
-        bindings: this.settings.bindings,
+        bindings,
       })
+      if (right.eat && !actions.some((action) => action.kind === 'eat')) actions.push({ kind: 'eat' })
       // El chat no se abre a la vez que el inventario.
-      if (!openInventory) this.chatKey(presses)
+      if (!openInventory && !openedStation) this.chatKey(presses)
       const attack = this.attackOverride ?? this.input.attackHeld
-      const use = usable && (this.useOverride ?? this.input.isBindingDown(this.settings.bindings.use))
-      events = this.session.step({ buttons: inputButtons(input, attack, use), yaw, pitch }, sendable(actions))
-      if (openInventory) {
-        // Con la tecla del inventario junto a una fogata, un horno o un destilador se ven sus ranuras (la de
-        // recetas abre las recetas).
-        const station = openInventory === 'slots' ? nearestProcessor(this.sim.structures.list, player.pos, CLIENT_STATION_RANGE) : null
+      events = this.session.step({ buttons: inputButtons(input, attack, right.use), yaw, pitch }, sendable(actions))
+      if (openInventory && !openedStation) {
+        // Tab y C abren el inventario sin estación: solo se ven las recetas que no piden ninguna.
+        this.openStationId = null
         this.openInventory(openInventory)
-        if ((this.state as string) === 'inventory') this.openStationId = station?.id ?? null
       }
     }
     this.snapPlayer = false
@@ -798,8 +861,9 @@ export class Game {
    */
   private present(events: readonly SimEvent[], sound = true) {
     if (!events.length) return
+    this.onEvents?.(events)
     const { sim, slot } = this
-    if (sound) this.audio.events(events, slot.id, (id) => sim.world.props[id].kind)
+    if (sound) this.audio.events(events, slot.id, (id) => sim.world.props[id].kind, (id) => this.enemySound(id))
     this.propView.present(events)
     this.enemyView.present(events)
     this.remotePlayers.present(events)
@@ -823,6 +887,11 @@ export class Game {
           break
         case 'enemyHit':
           this.sweepFx(e)
+          break
+        case 'propHit':
+        case 'propDestroyed':
+          // El golpe en arco de una herramienta también hace rebotar la mano, no solo el apuntado.
+          if (e.by === slot.id) this.handheld.hit()
           break
         case 'playerPlaced':
         case 'playerDropped':
@@ -978,11 +1047,14 @@ export class Game {
     const enemy = this.struckEnemy(target.id)
     const ray = enemy && this.strikeRay(e.id, enemy.x, enemyChest(enemy), enemy.z)
     if (!ray) return
-    this.attackFx.impact(enemyImpact(enemy, e.item, ray, hitEfficacy(e.item, enemy.type), slash))
+    const hit = enemyImpact(enemy, e.item, ray, hitEfficacy(e.item, enemy.type), slash)
+    this.attackFx.impact(hit)
+    this.enemyView.struck(target.id, hit)
+    if (own) this.punch(enemy, hit)
     this.struck.set(`${e.id}:${target.id}`, performance.now())
   }
 
-  /** Los demás enemigos que alcanza un golpe (el arco de la espada): el apuntado ya tuvo lo suyo con `playerStrike`. */
+  /** Los demás objetivos que alcanza un golpe en arco: el apuntado ya tuvo lo suyo con `playerStrike`. */
   private sweepFx(e: Extract<SimEvent, { type: 'enemyHit' }>) {
     const key = `${e.by}:${e.id}`
     const at = this.struck.get(key)
@@ -992,7 +1064,17 @@ export class Game {
     const ray = enemy && this.strikeRay(e.by, enemy.x, enemyChest(enemy), enemy.z)
     if (!ray) return
     const item = e.by === this.slot.id ? this.slot.inventory.selectedItem : (this.net?.client.shownPlayers.find((p) => p.id === e.by)?.data.item ?? null)
-    this.attackFx.impact(enemyImpact(enemy, item, ray, e.efficacy))
+    const hit = enemyImpact(enemy, item, ray, e.efficacy)
+    this.attackFx.impact(hit)
+    this.enemyView.struck(e.id, hit)
+    if (e.by === this.slot.id) this.handheld.hit()
+    if (e.by === this.slot.id) this.punch(enemy, hit)
+  }
+
+  /** Un golpe del jugador a un enemigo: un empujón corto de cámara, menor en lo pesado y si el golpe es resistido. */
+  private punch(enemy: StruckEnemy, hit: Impact) {
+    if (systemReducedMotion()) return
+    this.shake.punch(strikePunch(ENEMY_DEFS[enemy.type].stagger <= 0, hit.tool, hit.efficacy))
   }
 
   /** El rayo de un golpe de `id`: el local, por donde mira; el de otro, desde sus ojos hacia (x, y, z). */
@@ -1011,6 +1093,12 @@ export class Game {
     const e = this.sim.enemies.list.find((en) => en.id === id)
     const seen = e ? { type: e.type, look: e.look, x: e.pos.x, z: e.pos.z } : this.enemiesSeen.get(id)
     return seen ? { ...seen, floor: enemyFloor(this.sim.island, seen.x, seen.z) } : null
+  }
+
+  /** El tipo y la apariencia de un enemigo (aunque acabe de morir), para el peso y la textura de su golpe. */
+  private enemySound(id: number): EnemySoundInfo | undefined {
+    const e = this.sim.enemies.list.find((en) => en.id === id) ?? this.enemiesSeen.get(id)
+    return e ? { type: e.type, look: e.look } : undefined
   }
 
   /** Lo que hacen los demás, ya en el tick de render: suena donde pasa, y su muerte se avisa. */
@@ -1044,7 +1132,7 @@ export class Game {
           return null
       }
     }
-    this.audio.remote(events, this.listener(), locate, (id) => sim.world.props[id].kind)
+    this.audio.remote(events, this.listener(), locate, (id) => sim.world.props[id].kind, (id) => this.enemySound(id))
     for (const e of events) if (e.type === 'playerDied' && e.id !== net.me) this.hud.net.notice(`${this.nameOf(net, e.id)} ha muerto`)
   }
 
@@ -1328,8 +1416,8 @@ export class Game {
     this.meteorView.update(dt, sim.worldEvents.meteor, net ? net.client.renderTick() : sim.tick)
     this.fishView.update(dt, sim.fishes.list, (id) => (id === slot.id ? this.renderPos : (net?.client.shownPlayers.find((p) => p.id === id)?.pose ?? null)))
     this.propView.update(dt)
-    this.propView.updateLod(this.camera.position)
-    this.decor?.update(this.camera.position)
+    this.propView.updateLod(this.splitPreview && this.splitPreview > 1 ? this.splitOrigins(this.splitPreview) : this.camera.position)
+    this.decor?.update(this.camera.position, time / 1000)
     this.remotePlayers.update(dt, net ? net.client.shownPlayers : [], (id) => net?.client.skins.get(id) ?? autoSkin(id))
 
     this.water.position.y = WATER_LEVEL + Math.sin(time * 0.0008) * 0.08
@@ -1364,9 +1452,9 @@ export class Game {
     // Se va antes de tiempo si ya se lleva en la mano lo que hacía falta.
     const missing = this.toolWarning.left > 0 && this.toolWarning.kind && missingTool(slot.inventory.selectedItem, this.toolWarning.kind)
     const usable = this.state === 'playing' ? usableNear(structures.list, p.pos) : null
-    // El contorno va en lo que se puede usar ahora: con la tecla de uso (cerca) o abriéndolo con el clic derecho (mirándolo).
-    this.structureView.setOutline(usable ?? (this.state === 'playing' ? aimedStation(structures.list, p.pos, this.look.yaw, CLIENT_STATION_RANGE) : null))
-    let processor: Structure | null = null
+    // El contorno va en lo que se puede usar ahora: cerca (construcciones) o mirándolo para abrirlo (estaciones).
+    const aimed = this.state === 'playing' ? aimedStation(structures.list, p.pos, this.look.yaw, CLIENT_STATION_RANGE) : null
+    this.structureView.setOutline(aimed ?? usable)
     if (net?.closed) this.hud.setPrompt('Sin conexión con el servidor')
     else if (net?.status === 'reconnecting') this.hud.setPrompt(net.waitReason ?? 'Reconectando…')
     else if (this.state === 'spectating' && !net) this.hud.setPrompt(this.waitingToRespawn())
@@ -1374,18 +1462,18 @@ export class Game {
     else if (placing && spot) this.hud.setPrompt(spot.valid ? PLACE_PROMPT[placing.kind] : 'No se puede colocar aquí')
     else if (missing) this.hud.setPrompt(`Necesitas ${missing}`)
     else if (slot.inventoryFull && !slot.target) this.hud.setPrompt('Inventario lleno')
-    else if (usable && !slot.target) this.hud.setPrompt(usePrompt(usable, sim.rules, sim.threat.state.totem, this.useKey))
-    // El mercader o la estación de al lado solo se buscan si no gana un aviso de antes.
-    else if (!slot.target && (processor = nearestProcessor(structures.list, p.pos, CLIENT_STATION_RANGE))?.shop) this.hud.setPrompt(`Mercader — ${this.useKey} para comprar y vender`)
-    else if (processor?.station) this.hud.setPrompt(stationPrompt(processor, this.useKey))
-    else this.hud.setTarget(slot.target, slot.inventory.selectedItem)
+    else if (aimed && !slot.target) {
+      this.hud.setPrompt(aimed.shop ? `Mercader — ${this.useKey} para comprar y vender` : stationPrompt(aimed, this.useKey))
+    } else if (usable && !slot.target) this.hud.setPrompt(usePrompt(usable, sim.rules, sim.threat.state.totem, this.useKey))
+    else this.hud.setTarget(slot.target, slot.inventory.selectedItem, this.useKey)
     if (this.state === 'inventory') {
-      this.hud.inventory.updateRecipes(this.craftWorld, p.pos)
-      // Lejos de la estación abierta (o si ya no está) se vuelve a las recetas.
+      // Lejos de la estación abierta (o si ya no está) se vuelve a las recetas sin estación.
       const station = this.openStationId === null ? undefined : this.sim.structures.byId(this.openStationId)
       const near = station && Math.hypot(station.x - p.pos.x, station.z - p.pos.z) - station.radius <= CLIENT_STATION_RANGE
       if (!near) this.openStationId = null
-      this.hud.inventory.setStation(near ? station : null, this.sim.threat.canForget, p.boosts, sim.rules)
+      const active = near ? station : null
+      this.hud.inventory.updateRecipes(this.craftWorld, p.pos, active?.kind ?? null)
+      this.hud.inventory.setStation(active, this.sim.threat.canForget, p.boosts, sim.rules)
     }
     this.hud.setClock(clockTexts(sim.clock))
     const boss = enemies.list.find((e) => ENEMY_DEFS[e.type].boss)
@@ -1416,12 +1504,92 @@ export class Game {
     this.handheld.setItem(slot.inventory.selectedItem)
     this.handheld.setShield(slot.inventory.equipped.shield, p.blocking)
     this.handheld.update(dt, Math.hypot(p.vel.x, p.vel.z), p.grounded, this.sky, this.look)
+    // Prototipo de pantalla dividida (solo desarrollo): mide el coste real de 2–4 vistas con el mundo ya montado.
+    if (this.splitPreview && this.splitPreview > 1) {
+      this.renderSplit(this.splitPreview)
+      return
+    }
     this.renderer.clear()
     // Primero el cielo (no escribe profundidad) y encima la isla.
     this.renderer.render(this.sky.view.scene, this.camera)
     this.renderer.render(this.scene, this.camera)
     // La mano no se dibuja muerto, bajo la pantalla de inventario ni en el menú (la cámara no es la del jugador).
     if (this.state !== 'dead' && this.state !== 'spectating' && this.state !== 'inventory' && this.state !== 'menu') this.handheld.render(this.renderer)
+  }
+
+  /**
+   * Solo desarrollo: dibuja `players` vistas de la misma escena en los rectángulos de `splitRects`, cada una con
+   * una cámara separada `splitSpread` metros y mirando al jugador. No es la implementación definitiva (no hay
+   * HUD por vista ni blur de 3), pero usa el mismo reparto y el mismo mundo, así que sirve para medir.
+   *
+   * Con `splitShadowOnce` el mapa de sombras se calcula una vez por frame y lo reutilizan las demás vistas; sin
+   * él, cada `render` lo vuelve a calcular (el caso malo que hay que evitar en el modo real).
+   */
+  private renderSplit(players: number) {
+    const { renderer } = this
+    const size = renderer.getSize(new THREE.Vector2())
+    const rects = splitRects(players, size.x, size.y)
+    const origins = this.splitOrigins(players)
+    const shadowAutoUpdate = renderer.shadowMap.autoUpdate
+    if (this.splitShadowOnce) {
+      renderer.shadowMap.autoUpdate = false
+      renderer.shadowMap.needsUpdate = true
+    }
+    // Con 3 jugadores quedan dos bandas laterales que ninguna vista cubre: se limpian una vez para que no
+    // arrastren el frame anterior. En el modo real las rellenará el blur.
+    renderer.setScissorTest(false)
+    renderer.setScissor(0, 0, size.x, size.y)
+    renderer.clear()
+    renderer.setScissorTest(true)
+    for (let i = 0; i < rects.length; i++) {
+      const rect = rects[i]!
+      // WebGL cuenta desde abajo; el reparto de `splitRects`, desde arriba.
+      const y = size.y - rect.y - rect.h
+      renderer.setViewport(rect.x, y, rect.w, rect.h)
+      renderer.setScissor(rect.x, y, rect.w, rect.h)
+      // `autoClear` está apagado: sin esto, cada vista arrastraría la anterior. El scissor limita el borrado.
+      renderer.clear()
+      const camera = this.splitCamera(i, rect.w / rect.h, origins[i]!)
+      renderer.render(this.sky.view.scene, camera)
+      renderer.render(this.scene, camera)
+    }
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, size.x, size.y)
+    renderer.setScissor(0, 0, size.x, size.y)
+    renderer.shadowMap.autoUpdate = shadowAutoUpdate
+  }
+
+  /** Dónde se colocan las cámaras del prototipo: un círculo de `splitSpread` metros alrededor del jugador. */
+  private splitOrigins(players: number): { x: number; y: number; z: number }[] {
+    const origins: { x: number; y: number; z: number }[] = []
+    for (let i = 0; i < players; i++) {
+      const angle = (i / Math.max(1, players)) * Math.PI * 2 + Math.PI / 4
+      const x = this.camera.position.x + Math.cos(angle) * this.splitSpread
+      const z = this.camera.position.z + Math.sin(angle) * this.splitSpread
+      const y = Math.max(this.sim.island.heightAt(x, z) + EYE_HEIGHT, WATER_LEVEL + 0.6)
+      origins.push({ x, y, z })
+    }
+    return origins
+  }
+
+  /** La cámara de la vista `index` del prototipo: el mismo FOV que la del jugador, con el aspecto de su rectángulo. */
+  private splitCamera(index: number, aspect: number, origin: { x: number; y: number; z: number }): THREE.PerspectiveCamera {
+    let camera = this.splitCameras[index]
+    if (!camera) {
+      camera = new THREE.PerspectiveCamera(this.camera.fov, aspect, this.camera.near, this.camera.far)
+      camera.rotation.order = 'YXZ'
+      this.splitCameras[index] = camera
+    }
+    camera.fov = this.camera.fov
+    camera.aspect = aspect
+    camera.near = this.camera.near
+    camera.far = this.camera.far
+    camera.updateProjectionMatrix()
+    camera.position.set(origin.x, origin.y, origin.z)
+    // Con separación 0 todas las cámaras caen en el mismo punto: mirar al centro sería un `lookAt` a sí misma.
+    if (this.splitSpread < 0.01) camera.quaternion.copy(this.camera.quaternion)
+    else camera.lookAt(this.camera.position.x, this.camera.position.y, this.camera.position.z)
+    return camera
   }
 
   /** La cámara del menú, en la isla que se ve. `false`: no se pudo (se usa la del jugador). */

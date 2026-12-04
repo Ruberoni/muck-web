@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { anyOf, BINDABLE_ACTIONS, binds, bindingLabel, closesInventory, codesOf, DEFAULT_BINDINGS, keyLabel, rebind, sanitizeBindings } from './bindings'
+import { anyOf, BINDABLE_ACTIONS, binds, bindingLabel, closesInventory, codesOf, DEFAULT_BINDINGS, keyLabel, rebind, RIGHT_CLICK, sanitizeBindings } from './bindings'
 
 /** Todos los códigos usados, con la acción que los tiene. */
 const used = (bindings: Record<string, string>) => BINDABLE_ACTIONS.flatMap((action) => codesOf(bindings[action]).map((code) => [action, code] as const))
@@ -26,7 +26,7 @@ describe('teclas reasignables', () => {
   it('reasignar le quita la tecla a la acción que la tuviera', () => {
     const next = rebind({ ...DEFAULT_BINDINGS }, 'eat', 'KeyE')
     expect(next.eat).toBe('KeyE')
-    expect(next.use).toBe('')
+    expect(next.use).toBe(RIGHT_CLICK)
     // Y no toca las demás.
     expect(next.jump).toBe(DEFAULT_BINDINGS.jump)
   })
@@ -53,13 +53,23 @@ describe('teclas reasignables', () => {
   })
 
   it('la pantalla de inventario la cierran las mismas teclas que la abren', () => {
-    // Tab, E y C, como antes del refactor: la E cuenta porque sin nada que usar cerca abre la pantalla.
-    for (const code of ['Tab', 'KeyE', 'KeyC']) expect(closesInventory(DEFAULT_BINDINGS, code)).toBe(true)
-    for (const code of ['KeyQ', 'Escape', 'KeyW']) expect(closesInventory(DEFAULT_BINDINGS, code)).toBe(false)
+    // Tab y C; interactuar (clic derecho) ya no la abre ni la cierra.
+    for (const code of ['Tab', 'KeyC']) expect(closesInventory(DEFAULT_BINDINGS, code)).toBe(true)
+    for (const code of ['KeyE', 'KeyQ', 'Escape', 'KeyW', RIGHT_CLICK]) expect(closesInventory(DEFAULT_BINDINGS, code)).toBe(false)
     // Y siguen a la tecla que se asigne, no a una fija.
-    const rebound = rebind({ ...DEFAULT_BINDINGS }, 'use', 'KeyG')
+    const rebound = rebind({ ...DEFAULT_BINDINGS }, 'inventory', 'KeyG')
     expect(closesInventory(rebound, 'KeyG')).toBe(true)
-    expect(closesInventory(rebound, 'KeyE')).toBe(false)
+    expect(closesInventory(rebound, 'Tab')).toBe(false)
+  })
+
+  it('una partida guardada antes del refactor migra a interactuar con el clic derecho', () => {
+    // Antes: usar era la E y bloquear el clic derecho. Al sanear, usar pasa al clic derecho y la E se queda libre.
+    const old = { ...DEFAULT_BINDINGS, block: RIGHT_CLICK, use: 'KeyE' }
+    delete (old as Partial<typeof old>).inventoryCamera
+    const migrated = sanitizeBindings(old)
+    expect(migrated.use).toBe(RIGHT_CLICK)
+    expect(migrated.inventoryCamera).toBe('KeyR')
+    expect(used(migrated).some(([, code]) => code === 'KeyE')).toBe(false)
   })
 
   it('los nombres que se leen en pantalla', () => {
@@ -73,6 +83,6 @@ describe('teclas reasignables', () => {
     expect(keyLabel('Numpad7')).toBe('Num 7')
     expect(keyLabel('F5')).toBe('F5')
     expect(bindingLabel(DEFAULT_BINDINGS.sprint)).toBe('Mayús izq. / Mayús der.')
-    expect(bindingLabel(DEFAULT_BINDINGS.use)).toBe('E')
+    expect(bindingLabel(DEFAULT_BINDINGS.use)).toBe('Clic der.')
   })
 })

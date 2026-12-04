@@ -61,23 +61,6 @@ export function aimedStation(structures: readonly Structure[], pos: Vec3, yaw: n
   return best
 }
 
-/**
- * La estación de procesar (fogata, horno, destilador) más cercana a `range` o menos de su borde: la que enseña sus
- * ranuras al abrir el inventario con Tab o E a su lado, sin tener que mirarla.
- */
-export function nearestProcessor(structures: readonly Structure[], pos: Vec3, range: number): Structure | null {
-  let best: Structure | null = null
-  let bestGap = Infinity
-  for (const s of structures) {
-    if (!s.station && !s.shop) continue
-    const gap = Math.hypot(s.x - pos.x, s.z - pos.z) - s.radius
-    if (gap > range || gap >= bestGap) continue
-    best = s
-    bestGap = gap
-  }
-  return best
-}
-
 export interface RecipeGroup {
   station: StructureKind | null
   title: string
@@ -88,6 +71,14 @@ export interface RecipeGroup {
 export const RECIPE_GROUPS: readonly RecipeGroup[] = ([null, 'campfire', 'workbench', 'furnace', 'anvil', 'distiller'] as const)
   .map((station) => ({ station, title: station ? STATION_NAMES[station] : 'Sin estación', recipes: RECIPES.filter((r) => r.station === station) }))
   .filter((group) => group.recipes.length > 0)
+
+/**
+ * Los grupos que se enseñan con `activeStation` abierta: las recetas sin estación y, si hay una mesa de trabajo o un
+ * yunque abierto, las suyas. Sin estación solo queda "Sin estación": nunca se listan recetas bloqueadas.
+ */
+export function recipeGroupsFor(activeStation: StructureKind | null): readonly RecipeGroup[] {
+  return RECIPE_GROUPS.filter((group) => group.station === null || group.station === activeStation)
+}
 
 /**
  * Si el cliente da la receta por buena aquí: lo mismo que comprueba `craftRecipe` en la simulación, con el mundo del

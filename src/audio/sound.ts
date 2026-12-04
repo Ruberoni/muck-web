@@ -84,13 +84,18 @@ export interface PlayOptions {
   /** Estéreo: -1 izquierda, 1 derecha. */
   pan?: number
   /**
-   * El tamaño de lo que suena, para los efectos que cambian con él (hoy solo `enemyStep`: la escala visible del mob).
-   * Los demás efectos lo ignoran.
+   * El tamaño de lo que suena, para los efectos que cambian con él (hoy `enemyStep` y `enemyHit`: la escala visible
+   * del mob). Los demás efectos lo ignoran.
    */
   weight?: number
+  /** De qué está hecho el enemigo, para el matiz del golpe (roca, madera o cristal). */
+  texture?: HitTexture
   /** Segundos hasta que empieza: lo que tarda en caer lo que se anuncia ahora (el meteorito pequeño, un charco). */
   delay?: number
 }
+
+/** El matiz del golpe según de qué esté hecho el enemigo. */
+export type HitTexture = 'rock' | 'wood' | 'crystal'
 
 /** Un sonido que dura mientras pasa algo: se le cambia el volumen, el paneo y el tono en cada frame, hasta `stop`. */
 export interface SoundLoop {
@@ -204,7 +209,7 @@ export class Sound implements SoundOut {
     if (this.ctx) this.master.gain.setTargetAtTime(this.volume * MASTER_HEADROOM, this.ctx.currentTime, 0.02)
   }
 
-  play(name: SoundName, { gain = 1, pan = 0, weight, delay = 0 }: PlayOptions = {}) {
+  play(name: SoundName, { gain = 1, pan = 0, weight, texture, delay = 0 }: PlayOptions = {}) {
     const ctx = this.ctx
     if (!ctx || ctx.state !== 'running' || gain <= 0.001) return
     const bus = ctx.createGain()
@@ -219,7 +224,7 @@ export class Sound implements SoundOut {
     node.connect(this.master)
     this.out = bus
     this.lag = Math.max(0, delay)
-    const length = EFFECTS[name](this, weight)
+    const length = EFFECTS[name](this, weight, texture)
     this.lag = 0
     this.out = null
     // Desconectar al acabar para que el grafo no crezca.
@@ -470,8 +475,29 @@ export function enemyStepSound(s: Sound, scale = STEP_REFERENCE_SCALE) {
 const crackles = (s: Sound, delays: number[], gain: number) =>
   delays.map((delay) => s.noise(0.03, { filter: 'highpass', freq: 2600 + s.random() * 2000, gain, delay }))
 
+/**
+ * El golpe a un enemigo, suave: un cuerpo grave y corto (triángulo, sin agudos que griten) y un roce de contacto.
+ * Cuanto más grande, más grave y algo más largo, pero nunca más fuerte: los jefes pesan, no atruenan. La textura
+ * añade un matiz casi imperceptible según de qué esté hecho (roca, madera o cristal).
+ */
+export function enemyHitSound(s: Sound, scale = STEP_REFERENCE_SCALE, texture?: HitTexture) {
+  const k = Math.min(2.2, Math.max(0.6, scale / STEP_REFERENCE_SCALE))
+  const pitch = k ** -0.55
+  const jitter = 0.96 + s.random() * 0.08
+  const freq = 110 * pitch * jitter
+  const length = 0.09 + 0.04 * k
+  const body = Math.max(
+    s.tone(freq, length, { type: 'triangle', to: freq * 0.56, gain: 0.22 }),
+    s.noise(0.045, { filter: 'lowpass', freq: 750 * pitch, gain: 0.14, attack: 0.004 }),
+  )
+  if (texture === 'rock') return Math.max(body, s.noise(0.045, { filter: 'bandpass', freq: 900 * pitch, q: 1.1, gain: 0.06 }))
+  if (texture === 'wood') return Math.max(body, s.noise(0.04, { filter: 'bandpass', freq: 520 * pitch, q: 1.2, gain: 0.055 }))
+  if (texture === 'crystal') return Math.max(body, s.tone(2100 * pitch, 0.07, { gain: 0.035 }))
+  return body
+}
+
 // Cada efecto suena por el bus del momento y devuelve su duración en segundos. `weight` es el de `PlayOptions`.
-const EFFECTS: Record<SoundName, (s: Sound, weight?: number) => number> = {
+const EFFECTS: Record<SoundName, (s: Sound, weight?: number, texture?: HitTexture) => number> = {
   swing: (s) => s.noise(0.14, { filter: 'bandpass', freq: 700 + s.random() * 300, q: 0.7, gain: 0.25, attack: 0.05 }),
   hitWood: (s) =>
     Math.max(
@@ -524,13 +550,9 @@ const EFFECTS: Record<SoundName, (s: Sound, weight?: number) => number> = {
       s.tone(230, 0.22, { type: 'sawtooth', to: 130, gain: 0.5, lowpass: 1200 }),
       s.noise(0.1, { filter: 'lowpass', freq: 600, gain: 0.6 }),
     ),
-  enemyHit: (s) =>
-    Math.max(
-      s.tone(520 + s.random() * 80, 0.12, { type: 'square', to: 320, gain: 0.12, lowpass: 2000 }),
-      s.tone(120, 0.1, { type: 'triangle', to: 80, gain: 0.45 }),
-    ),
-  hitEffective: (s) => s.tone(760, 0.12, { type: 'triangle', to: 1240, gain: 0.3 }),
-  hitResisted: (s) => s.tone(210, 0.12, { type: 'square', to: 150, gain: 0.12, lowpass: 900 }),
+  enemyHit: enemyHitSound,
+  hitEffective: (s) => s.tone(760, 0.12, { type: 'triangle', to: 1240, gain: 0.16 }),
+  hitResisted: (s) => s.tone(210, 0.12, { type: 'triangle', to: 150, gain: 0.08, lowpass: 700 }),
   enemyDeath: (s) =>
     Math.max(
       s.tone(620, 0.45, { type: 'sawtooth', to: 140, gain: 0.25, lowpass: 1800, vibrato: { rate: 18, depth: 30 } }),

@@ -138,6 +138,22 @@ describe('PropView con los modelos de naturaleza', () => {
     expect(shown(tree.id)).toEqual([])
   })
 
+  it('con varias cámaras se queda con la versión de cerca si cualquiera la tiene cerca', () => {
+    current = withModels()
+    // Lejos de la primera cámara, cerca de la segunda: se ve entero.
+    current.updateLod([
+      { x: tree.x + LOD_DISTANCE + 10, z: tree.z },
+      { x: tree.x, z: tree.z },
+    ])
+    expect(shown(tree.id)).toEqual([0, 0])
+    // Lejos de las dos: la simplificada.
+    current.updateLod([
+      { x: tree.x + LOD_DISTANCE + 10, z: tree.z },
+      { x: tree.x, z: tree.z + LOD_DISTANCE + 10 },
+    ])
+    expect(shown(tree.id)).toEqual([1, 1])
+  })
+
   it('romper oculta las dos versiones, el temblor no saca la que no toca y reset vuelve a la que toca', () => {
     current = withModels()
     current.updateLod(tree)

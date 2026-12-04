@@ -261,7 +261,7 @@ export class PropView {
   private modelMaterials: THREE.Material[] = []
   private band: Uint8Array
   private modelled: number[] = []
-  private lodFrom: { x: number; z: number } | null = null
+  private lodFrom: { x: number; z: number }[] | null = null
 
   constructor(placements: readonly PropPlacement[]) {
     this.placements = placements
@@ -363,15 +363,25 @@ export class PropView {
 
   /**
    * Con los modelos, por frame: de cerca de `camera` se ve la versión entera, con sombra, y de lejos la simplificada.
-   * Solo mira de nuevo si la cámara se ha movido algo.
+   * Solo mira de nuevo si la cámara se ha movido algo. Con varias cámaras (pantalla dividida) usa la distancia a la
+   * más cercana: si un prop está cerca de cualquiera, se ve entero. Se miran pocas veces por segundo porque el
+   * barrido de todos los props es lo caro.
    */
-  updateLod(camera: { x: number; z: number }) {
-    if (!this.modelled.length || (this.lodFrom && Math.hypot(camera.x - this.lodFrom.x, camera.z - this.lodFrom.z) < LOD_STEP)) return
-    this.lodFrom = { x: camera.x, z: camera.z }
+  updateLod(camera: { x: number; z: number } | readonly { x: number; z: number }[]) {
+    const points = Array.isArray(camera) ? camera : [camera]
+    if (!this.modelled.length) return
+    if (
+      this.lodFrom &&
+      this.lodFrom.length === points.length &&
+      points.every((p, i) => Math.hypot(p.x - this.lodFrom![i]!.x, p.z - this.lodFrom![i]!.z) < LOD_STEP)
+    )
+      return
+    this.lodFrom = points.map((p) => ({ x: p.x, z: p.z }))
     let changed = false
     for (const id of this.modelled) {
       const p = this.placements[id]
-      const distance = Math.hypot(p.x - camera.x, p.z - camera.z)
+      let distance = Infinity
+      for (const point of points) distance = Math.min(distance, Math.hypot(p.x - point.x, p.z - point.z))
       const band = bandAt(distance, this.band[id])
       if (band === this.band[id]) continue
       this.band[id] = band

@@ -135,6 +135,55 @@ export function installDebug(game: Game) {
     return session.room
   }
 
+  /**
+   * Lo que cuesta dibujar un frame, esperando a que acabe la GPU (`readPixels` la obliga a terminar), y lo que
+   * dibuja (llamadas y triángulos, con las sombras). Los primeros frames no cuentan: compilan shaders y suben
+   * texturas. Además de la media devuelve p50 y p95, que es lo que decide si un framerate se sostiene.
+   */
+  function renderCost(count = 30) {
+    const { renderer } = game
+    const gl = renderer.getContext()
+    const pixel = new Uint8Array(4)
+    const previousAutoReset = renderer.info.autoReset
+    renderer.info.autoReset = false
+    let calls = 0
+    let triangles = 0
+    const samples: number[] = []
+    const measure = (record: boolean) => {
+      const start = performance.now()
+      renderer.info.reset()
+      game.frame(performance.now())
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+      if (!record) return
+      samples.push(performance.now() - start)
+      calls = renderer.info.render.calls
+      triangles = renderer.info.render.triangles
+    }
+    for (let i = 0; i < 4; i++) measure(false)
+    for (let i = 0; i < count; i++) measure(true)
+    renderer.info.autoReset = previousAutoReset
+    const sorted = [...samples].sort((a, b) => a - b)
+    const percentile = (q: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1))]!
+    const mean = samples.reduce((sum, ms) => sum + ms, 0) / samples.length
+    const round = (ms: number) => Math.round(ms * 10) / 10
+    return { ms: round(mean), p50: round(percentile(0.5)), p95: round(percentile(0.95)), calls, triangles }
+  }
+
+  /** La GPU y el framebuffer que se están usando, para que la tabla de medidas se pueda interpretar. */
+  function gpuInfo() {
+    const gl = game.renderer.getContext()
+    const ext = gl.getExtension('WEBGL_debug_renderer_info')
+    return {
+      renderer: String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)),
+      samples: Number(gl.getParameter(gl.SAMPLES)),
+      pixelRatio: game.renderer.getPixelRatio(),
+      width: window.innerWidth,
+      height: window.innerHeight,
+      bufferWidth: Number(gl.drawingBufferWidth),
+      bufferHeight: Number(gl.drawingBufferHeight),
+    }
+  }
+
   const api = {
     /** El juego entero, para las capturas y las pruebas del menú (cuenta atrás, carga…). */
     game,
@@ -158,26 +207,40 @@ export function installDebug(game: Game) {
     },
     /**
      * Lo que cuesta dibujar un frame, esperando a que acabe la GPU, y lo que dibuja (llamadas y triángulos, con las
-     * sombras): una medida que no depende de que la ventana esté a la vista.
+     * sombras): una medida que no depende de que la ventana esté a la vista. Ver la función de arriba.
      */
-    renderCost(frames = 30) {
-      const { renderer } = game
-      const gl = renderer.getContext()
-      const pixel = new Uint8Array(4)
-      renderer.info.autoReset = false
-      let calls = 0
-      let triangles = 0
-      const start = performance.now()
-      for (let i = 0; i < frames; i++) {
-        renderer.info.reset()
-        game.frame(performance.now())
-        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
-        calls = renderer.info.render.calls
-        triangles = renderer.info.render.triangles
+    renderCost,
+    /** Solo desarrollo: activa (`2`–`4`) o desactiva (`null`/`1`) el prototipo de pantalla dividida. */
+    split(players: number | null = null, options: { spread?: number; shadowOnce?: boolean } = {}) {
+      if (players !== null && !Number.isInteger(players)) throw new Error('players debe ser un entero entre 1 y 4')
+      game.splitPreview = players !== null && players > 1 ? Math.min(4, players) : null
+      if (options.spread !== undefined) game.splitSpread = Math.max(0, options.spread)
+      if (options.shadowOnce !== undefined) game.splitShadowOnce = options.shadowOnce
+      return { players: game.splitPreview, spread: game.splitSpread, shadowOnce: game.splitShadowOnce }
+    },
+    /**
+     * Mide 1–4 vistas con `renderCost` y devuelve p50/p95, llamadas y triángulos. Deja la partida local en
+     * `playing` con reloj manual y espera a que lleguen los modelos: si no, mediría las formas de respaldo.
+     */
+    async measureSplit(players: number[] = [1, 2, 3, 4], count = 30) {
+      localOnly('medir las vistas divididas')
+      const previous = { preview: game.splitPreview, manual: game.manualClock }
+      // Sin `requestAnimationFrame`: en una pestaña oculta el navegador lo frena y la medida se quedaría colgada.
+      const delay = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+      game.manualClock = true
+      game.setState('playing')
+      const deadline = performance.now() + 20_000
+      while (game.loads.pending > 0 && performance.now() < deadline) await delay(100)
+      await delay(100)
+      const results = []
+      for (const n of players) {
+        game.splitPreview = n > 1 ? Math.min(4, Math.max(2, n)) : null
+        await delay(50)
+        results.push({ players: n, ...renderCost(count) })
       }
-      const ms = (performance.now() - start) / frames
-      renderer.info.autoReset = true
-      return { ms: Math.round(ms * 10) / 10, calls, triangles }
+      game.splitPreview = previous.preview
+      game.manualClock = previous.manual
+      return { gpu: gpuInfo(), results }
     },
     setKeys(keys: Partial<PlayerInput> | null) {
       game.inputOverride = keys

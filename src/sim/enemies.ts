@@ -286,6 +286,11 @@ export class Enemies {
   decoy: EnemyPrey | null = null
   /** Con el faro encendido no se anuncian mobs comunes nuevos (los ya anunciados salen igual). */
   calm = false
+  /**
+   * Arena de desarrollo: no aparecen mobs nuevos, los que hay no se mueven ni atacan solos. Los ataques forzados
+   * (`forceAttack`, `forceSpecial`) sí se ejecutan y se ven enteros. En la partida normal siempre es false.
+   */
+  quiet = false
   /** La apariencia con la que salen los mobs comunes: la pone la simulación según la amenaza. */
   look: MobLook = 0
   /** Anunciados que aún no han salido: cuentan para el tope. */
@@ -310,22 +315,24 @@ export class Enemies {
    */
   step(dt: number, players: readonly EnemyPrey[], phase: number, day: number): EnemyDamage[] {
     const prey = players.filter((p) => p.alive)
-    this.stepPending(dt)
-    if (isNight(phase)) {
-      this.spawnTimer -= dt
-      if (this.spawnTimer <= 1e-9) {
-        const count = this.list.filter((e) => isCommon(e.type)).length + this.pending.length
-        if (prey.length && !this.calm && count < enemyCapFor(day, players.length)) {
-          // Por turnos: cada aparición elige a un jugador vivo distinto.
-          const around = prey[this.spawnTurn++ % prey.length]
-          this.queueSpawn(around, prey, (x, z) => spawnType(this.rng(), day, this.island.biomeAt(x, z)), enemyCapFor(day, players.length) - count)
+    if (!this.quiet) {
+      this.stepPending(dt)
+      if (isNight(phase)) {
+        this.spawnTimer -= dt
+        if (this.spawnTimer <= 1e-9) {
+          const count = this.list.filter((e) => isCommon(e.type)).length + this.pending.length
+          if (prey.length && !this.calm && count < enemyCapFor(day, players.length)) {
+            // Por turnos: cada aparición elige a un jugador vivo distinto.
+            const around = prey[this.spawnTurn++ % prey.length]
+            this.queueSpawn(around, prey, (x, z) => spawnType(this.rng(), day, this.island.biomeAt(x, z)), enemyCapFor(day, players.length) - count)
+          }
+          this.spawnTimer = spawnIntervalFor(players.length) * this.scaling.spawnInterval
         }
-        this.spawnTimer = spawnIntervalFor(players.length) * this.scaling.spawnInterval
+        this.trySpawnBoss(prey, players.length, phase, day)
+      } else {
+        // De día no sale ninguno; los que quedan siguen, y cuentan para el tope de la noche siguiente.
+        this.spawnTimer = 0
       }
-      this.trySpawnBoss(prey, players.length, phase, day)
-    } else {
-      // De día no sale ninguno; los que quedan siguen, y cuentan para el tope de la noche siguiente.
-      this.spawnTimer = 0
     }
 
     const damage: EnemyDamage[] = []
@@ -404,6 +411,7 @@ export class Enemies {
     if (!prey) {
       e.strike = 0
       e.attackCooldown = Math.max(e.attackCooldown - dt, def.windup)
+      if (this.quiet) return false
       if (def.guard) this.goHome(e, def.speed * dt)
       else if (isCommon(e.type)) this.wander(e, def.speed, dt)
       return false
@@ -413,6 +421,18 @@ export class Enemies {
     const dz = player.z - e.pos.z
     const dist = Math.hypot(dx, dz)
     if (dist > 1e-6) e.yaw = Math.atan2(dx, dz)
+    // En la arena el enemigo es un blanco quieto: mira al jugador y solo termina lo que se le fuerza a mano.
+    if (this.quiet) {
+      if (def.specials) {
+        const forced = this.specials(e, def, def.specials, prey, dist, dt)
+        return forced === true
+      }
+      if (def.ranged) {
+        this.ranged(e, def.ranged, prey, dist, dt)
+        return false
+      }
+      return this.melee(e, def, prey, dx, dz, dist, dt)
+    }
     if (def.specials) {
       const special = this.specials(e, def, def.specials, prey, dist, dt)
       if (special !== null) return special
@@ -449,7 +469,7 @@ export class Enemies {
     if (e.strike > 0) {
       // El intervalo cuenta desde que empezó el golpe.
       e.attackCooldown -= dt
-      this.approach(e, def, prey, dx, dz, dist, dt)
+      if (!this.quiet) this.approach(e, def, prey, dx, dz, dist, dt)
       e.strike -= dt
       if (e.strike > 1e-9) return false
       e.strike = 0
@@ -457,6 +477,7 @@ export class Enemies {
       this.emit({ type: 'enemyAttack', id: e.id, target: prey.id })
       return true
     }
+    if (this.quiet) return false
     this.approach(e, def, prey, dx, dz, dist, dt)
     if (dist > contact + def.reach) {
       // Al llegar de lejos espera `windup`; el empujón de un golpe no cuenta como irse.
@@ -526,6 +547,8 @@ export class Enemies {
       return null
     }
     if (s.gap > 1e-9 || e.charge.state !== 'idle') return null
+    // En la arena no empieza ninguno solo; los de `forceSpecial` ya están en marcha más arriba.
+    if (this.quiet) return null
     const ready = list.find((d) => (s.cooldowns[d.id] ?? 0) <= 1e-9 && dist >= d.min && dist <= d.max && (d.id !== 'charge' || enemy.charge))
     if (!ready) return null
     this.startSpecial(e, enemy, ready)
@@ -558,6 +581,34 @@ export class Enemies {
     const ready = enemy.specials?.find((d) => d.id === attack)
     if (!ready || e.special?.id || e.charge.state !== 'idle') return false
     this.startSpecial(e, enemy, ready)
+    return true
+  }
+
+  /**
+   * Para la arena y las pruebas: un mob común empieza ya su ataque normal (el golpe cuerpo a cuerpo o el
+   * lanzamiento de la lanza), sin esperar al intervalo. Los jefes usan `forceSpecial`. Devuelve si ha podido.
+   */
+  forceAttack(id: number): boolean {
+    const e = this.list.find((en) => en.id === id && en.alive)
+    if (!e) return false
+    const def = ENEMY_DEFS[e.type]
+    if (def.specials) return false
+    const target = e.target ?? 0
+    if (def.ranged) {
+      if (e.charge.state !== 'idle') return false
+      e.charge.state = 'aim'
+      e.charge.time = def.windup
+      e.charge.cooldown = def.attackInterval
+      this.emit({ type: 'enemyCharge', id: e.id, state: 'aim' })
+      return true
+    }
+    if (e.strike > 0) return false
+    if (def.strike) {
+      e.strike = def.strike
+      this.emit({ type: 'enemySwing', id: e.id, target })
+      return true
+    }
+    this.emit({ type: 'enemyAttack', id: e.id, target })
     return true
   }
 
@@ -650,6 +701,7 @@ export class Enemies {
       this.emit({ type: 'enemyCharge', id: e.id, state: 'idle' })
       return
     }
+    if (this.quiet) return
     if (c.cooldown <= 1e-9 && dist <= def.range) {
       c.state = 'aim'
       c.time = windup

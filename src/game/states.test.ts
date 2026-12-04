@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { acceptsKeys, afterLockChange, ESCAPE_RESUME_MS, escapeResumes, holdsMouse, inGame, showsCrosshair, type GameState } from './states'
+import { acceptsKeys, afterLockChange, ESCAPE_RESUME_MS, escapeResumes, holdsMouse, inGame, rotatesCamera, showsCrosshair, type GameState } from './states'
 
 const ALL: GameState[] = ['menu', 'playing', 'paused', 'dead', 'spectating', 'inventory']
 const which = (f: (s: GameState) => boolean) => ALL.filter(f)
@@ -18,7 +18,14 @@ describe('estados de Game', () => {
   })
 
   it('la mira se oculta de espectador y con el inventario abierto', () => {
-    expect(which(showsCrosshair)).toEqual(['menu', 'playing', 'paused', 'dead'])
+    expect(which((s) => showsCrosshair(s))).toEqual(['menu', 'playing', 'paused', 'dead'])
+    // En modo cámara (`R`) con el inventario abierto sí se ve.
+    expect(showsCrosshair('inventory', true)).toBe(true)
+  })
+
+  it('el ratón gira la cámara jugando o con el inventario en modo cámara', () => {
+    expect(which((s) => rotatesCamera(s, false))).toEqual(['playing'])
+    expect(which((s) => rotatesCamera(s, true))).toEqual(['playing', 'inventory'])
   })
 
   it('capturar el ratón pasa a jugar (empezar, reanudar o cerrar el inventario), salvo muerto con un jugador', () => {

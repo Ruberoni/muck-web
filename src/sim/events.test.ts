@@ -65,7 +65,7 @@ function setup() {
       interaction.step(fighter, STEP, false)
     }
   }
-  return { events, inventory, enemies, pickups, interaction, aimAt, hold }
+  return { events, inventory, enemies, pickups, interaction, fighter, aimAt, hold }
 }
 
 describe('eventos de la simulación', () => {
@@ -99,16 +99,12 @@ describe('eventos de la simulación', () => {
     ])
   })
 
-  it('las bayas: cogerla y que vuelva a crecer', () => {
+  it('las bayas: cogerlas al interactuar y que vuelvan a crecer', () => {
     const ctx = setup()
     const bush = world.props.find((p) => p.kind === 'bush')!
     ctx.aimAt(bush)
-    ctx.hold(STEP)
-    expect(ctx.events).toEqual([
-      { type: 'playerSwing', id: 0, item: null, target: { kind: 'prop', id: bush.id } },
-      { type: 'playerStrike', id: 0, item: null, target: { kind: 'prop', id: bush.id } },
-      { type: 'berryTaken', id: bush.id, hp: bush.maxHp - 1, by: 0 },
-    ])
+    expect(ctx.interaction.harvestTarget(ctx.fighter)).toBe(true)
+    expect(ctx.events).toEqual([{ type: 'berryTaken', id: bush.id, hp: bush.maxHp - 1, by: 0 }])
     ctx.events.length = 0
     ctx.hold(BERRY_REGROW, false)
     expect(ctx.events).toEqual([{ type: 'berryGrew', id: bush.id, hp: bush.maxHp }])

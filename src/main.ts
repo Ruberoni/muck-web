@@ -10,9 +10,13 @@ const game = new Game(container)
 if (import.meta.env.DEV) {
   import('./debug').then(({ installDebug }) => {
     const debug = installDebug(game)
-    // `?muestra=lanzarrocas`: una partida de prueba para ver los ataques de un jefe (ver muestra.ts).
-    const muestra = new URLSearchParams(location.search).get('muestra')
-    if (muestra) import('./muestra').then(({ installMuestra }) => installMuestra(game, debug, muestra))
+    // `?split=2|3|4`: prototipo de pantalla dividida para medir el coste (ver debugSplit.ts).
+    import('./debugSplit').then(({ installSplitPreview }) => installSplitPreview(game, debug))
+    // `?arena=<enemigo>&modo=vanilla|inmortal`: el laboratorio de enemigos (ver arena/). `?muestra=` sigue valiendo.
+    const params = new URLSearchParams(location.search)
+    if (params.has('arena') || params.has('muestra')) {
+      import('./arena').then(({ installArenaFromQuery }) => installArenaFromQuery(game, debug, params))
+    }
   })
 }
 

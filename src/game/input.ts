@@ -36,8 +36,11 @@ export class WheelStepper {
   }
 }
 
+/** Para qué se pidió capturar el ratón: jugar (o volver a jugar) o mirar con el inventario abierto. */
+export type LockPurpose = 'game' | 'camera'
+
 interface InputCallbacks {
-  onLockChange(locked: boolean): void
+  onLockChange(locked: boolean, purpose: LockPurpose): void
   /** Si cuentan el clic y la rueda: solo vivo y jugando (un espectador que mantiene el clic no golpea al reaparecer). */
   isPlaying(): boolean
   /** Si cuentan las pulsaciones de teclado: también muerto en una sala (Tab cambia a quién se mira, Enter abre el chat). */
@@ -54,9 +57,13 @@ export class Input {
   private dx = 0
   private dy = 0
   private rawMouse = false
+  /** Con el inventario abierto, mantener la tecla de mirar: el ratón gira la cámara. */
+  private capturing = false
   private wheel = 0
   private stepper = new WheelStepper()
   private bindings: Bindings
+  /** Para qué se pidió la última captura: al concederla tarde (tras soltar `R`) hay que saberlo para no cerrar el inventario. */
+  private lockPurpose: LockPurpose = 'game'
   locked = false
 
   constructor(
@@ -83,7 +90,7 @@ export class Input {
     })
 
     document.addEventListener('mousemove', (e) => {
-      if (!this.locked) return
+      if (!this.locked && !this.capturing) return
       // Sin movimiento crudo, Chrome emite picos de cientos o miles: se descartan, no se recortan.
       if (!this.rawMouse && (Math.abs(e.movementX) > MOUSE_SPIKE_LIMIT || Math.abs(e.movementY) > MOUSE_SPIKE_LIMIT)) return
       this.dx += e.movementX
@@ -92,6 +99,12 @@ export class Input {
     // El clic que inicia o reanuda llega con el juego aún en menú/pausa, así que no cuenta como golpe. El botón
     // mantenido entra en `keys` con su pseudo-código: así golpear y bloquear se asignan igual que una tecla.
     document.addEventListener('mousedown', (e) => {
+      // Si el navegador no concedió la captura al empezar a mirar con `R`, un clic la reintenta (es un gesto más
+      // fuerte); en modo cámara el clic no hace nada más.
+      if (this.capturing && !this.locked) {
+        void this.requestLock('camera')
+        return
+      }
       if (!this.callbacks.isPlaying()) return
       if (e.button === 2) {
         this.keys.add(RIGHT_CLICK)
@@ -101,9 +114,9 @@ export class Input {
       this.keys.add(CLICK)
       this.press(CLICK)
     })
-    // Con el ratón capturado el clic derecho es del juego, no del menú contextual.
+    // Con el ratón capturado (o mirando con el inventario) el clic derecho es del juego, no del menú contextual.
     document.addEventListener('contextmenu', (e) => {
-      if (this.locked) e.preventDefault()
+      if (this.locked || this.capturing) e.preventDefault()
     })
     document.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.keys.delete(CLICK)
@@ -124,12 +137,13 @@ export class Input {
         if (this.callbacks.keepsKeys?.()) this.clearActions()
         else this.clear()
       }
-      this.callbacks.onLockChange(this.locked)
+      this.callbacks.onLockChange(this.locked, this.lockPurpose)
     })
   }
 
   /** Intenta capturar el ratón con movimiento crudo y, si no se puede, sin opciones. */
-  async requestLock(): Promise<boolean> {
+  async requestLock(purpose: LockPurpose = 'game'): Promise<boolean> {
+    this.lockPurpose = purpose
     try {
       const result = this.element.requestPointerLock?.({ unadjustedMovement: true })
       await result
@@ -152,6 +166,19 @@ export class Input {
     const delta = { dx: this.dx, dy: this.dy }
     this.dx = this.dy = 0
     return delta
+  }
+
+  /**
+   * Mirar con el inventario abierto (`R`): captura el ratón para poder girar sin topar con los bordes de la pantalla.
+   * Si el navegador no la concede, sigue valiendo el movimiento del cursor. `keepLock` al desactivarlo deja la captura
+   * puesta: al cerrar el inventario en modo cámara se reutiliza para volver a jugar sin soltarla y volver a pedirla.
+   */
+  setCameraLook(on: boolean, keepLock = false) {
+    if (on === this.capturing) return
+    this.capturing = on
+    this.dx = this.dy = 0
+    if (on) void this.requestLock('camera')
+    else if (!keepLock && this.locked) document.exitPointerLock()
   }
 
   /** Registra una pulsación única. El clic, fuera de partida o de espectador, no cuenta; una tecla, fuera de partida. */
@@ -201,7 +228,8 @@ export class Input {
       right: anyOf(k, b.right),
       sprint: anyOf(k, b.sprint),
       jump: anyOf(k, b.jump),
-      block: this.callbacks.isPlaying() && anyOf(k, b.block),
+      // El escudo ya no tiene tecla propia: `Game` lo deriva de interactuar (clic derecho) según lo que haya delante.
+      block: false,
     }
   }
 

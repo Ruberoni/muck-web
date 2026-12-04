@@ -128,7 +128,18 @@
 
 .boss[hidden] { display: none; }
 .boss .name { font-size: 14px; font-weight: 700; margin-bottom: 4px; text-shadow: 0 1px 2px rgb(0 0 0 / 0.6); }
-.boss .fill { background: #c9402f; }
+.boss .fill { background: #c9402f; position: relative; z-index: 2; }
+
+/* El daño del último golpe: el relleno real baja al instante y este, detrás, se apaga en un suspiro. */
+.boss .ghost {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  transform-origin: left center;
+  background: #e8a15a;
+  transition: transform 0.35s 0.08s ease-out;
+}
+.boss .ghost.jump { transition: none; }
 
 .biome-notice {
   position: absolute;
@@ -282,18 +293,40 @@
 
 .crosshair[hidden] { display: none; }
 
-/* Pantalla de inventario (Tab o E): con el ratón suelto, recibe los clics y tapa el juego. */
+/* Pantalla de inventario (Tab o C): con el ratón suelto, recibe los clics. Deja ver el juego detrás. */
 .inventory {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
-  background: rgb(10 20 30 / 0.9);
+  background: rgb(3 8 14 / 0.28);
   pointer-events: auto;
   cursor: default;
 }
 
 .inventory[hidden] { display: none; }
+
+/* Modo cámara (R mantenida): el ratón gira la vista y no toca la pantalla. */
+.inventory.camera {
+  pointer-events: none;
+  background: rgb(3 8 14 / 0.12);
+}
+.inventory.camera .inventory-panel { opacity: 0.4; }
+/* Mientras se mira, el cursor se esconde: la captura ya lo oculta; esto cubre el caso de que no se conceda. */
+body.camera-look, body.camera-look * { cursor: none !important; }
+.inventory-camera-notice {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.55);
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+.inventory-camera-notice[hidden] { display: none; }
 
 /* Dos columnas: casillas y recetas (necesitan unos 880 px). En ventanas estrechas se apilan y el panel entero se desplaza. */
 .inventory-panel {
@@ -306,7 +339,9 @@
   gap: 8px 24px;
   padding: 16px 20px;
   border-radius: 12px;
-  background: rgb(0 0 0 / 0.9);
+  background: rgb(0 0 0 / 0.62);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.35);
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
   overflow: auto;
@@ -327,8 +362,10 @@
   padding-right: 4px;
 }
 
+.recipe-group-box { display: grid; gap: 4px; }
+.recipe-group-box[hidden] { display: none; }
 .recipe-group { margin: 6px 0 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.7; }
-.recipe-group:first-child { margin-top: 0; }
+.recipe-list > .recipe-group-box:first-child .recipe-group { margin-top: 0; }
 
 .recipe {
   display: grid;

@@ -4,10 +4,10 @@ import type { CraftWorld, Recipe, RecipeId } from '../sim/crafting'
 import { INVENTORY_SIZE, ITEM_NAMES, SLOT_COUNT, type Inventory, type ItemId } from '../sim/inventory'
 import type { Vec3 } from '../sim/player'
 import { ICONS } from './icons'
-import { CRAFT_MANY, RECIPE_GROUPS, recipeStatus, STATION_NAMES } from './recipes'
+import { CRAFT_MANY, RECIPE_GROUPS, recipeGroupsFor, recipeStatus, STATION_NAMES } from './recipes'
 import type { ActionData } from '../sim/commands'
 import { slotFor, STATION_DEFS, STATION_SLOTS, stationStall, type StationSlot } from '../sim/stations'
-import type { Structure } from '../sim/structures'
+import type { Structure, StructureKind } from '../sim/structures'
 import { DEFAULT_RULES, type MatchRules } from '../sim/match'
 import { stationProcessText } from './usePrompt'
 import { EQUIP_SLOTS, equipSlotOf, type EquipSlot } from '../sim/equipment'
@@ -77,14 +77,15 @@ interface RecipeView {
 }
 
 /**
- * Pantalla de inventario (Tab o E; C la abre con las recetas a la vista). A la izquierda, la mochila (2 × 9) encima
+ * Pantalla de inventario (Tab; C la abre con las recetas a la vista). A la izquierda, la mochila (2 × 9) encima
  * de la hotbar (1 × 9): un clic elige una casilla y otro en otra las intercambia (`onmove`, que en el juego es la
  * acción `move`), y lo mismo arrastrando una sobre otra; con el ratón encima de una, 1–9 la intercambia con esa casilla de
- * la hotbar, como en Minecraft. Q tira uno de la casilla bajo el ratón y Ctrl + Q la pila (`ondrop`, la acción `drop`). A la derecha, todas las recetas por estación, con lo que falta en rojo y el motivo si no se puede:
+ * la hotbar, como en Minecraft. Q tira uno de la casilla bajo el ratón y Ctrl + Q la pila (`ondrop`, la acción `drop`). A la derecha, las recetas de la estación abierta (o solo las que no piden ninguna), con lo que falta en rojo y el motivo si no se puede:
  * un clic fabrica una y Mayúsculas + clic, hasta CRAFT_MANY (`oncraft`; el juego solo manda las que su predicción da
  * por buenas). Las filas no son enfocables, para que Espacio o Enter no repitan una receta. Abierta tiene su propio
- * teclado: Tab, E y C cierran (`onclose`, que recaptura el ratón dentro del propio evento, que cuenta como gesto del
- * usuario) y Esc pausa (`onescape`: no cuenta como gesto y no puede recapturarlo).
+ * teclado: Tab y C cierran (`onclose`, que recaptura el ratón dentro del propio evento, que cuenta como gesto del
+ * usuario), Esc pausa (`onescape`: no cuenta como gesto y no puede recapturarlo) y mantener la tecla de mirar (`R`)
+ * gira la cámara sin tocar la pantalla (`onlook`).
  */
 export class InventoryScreen {
   onmove: ((from: number, to: number) => void) | null = null
@@ -92,6 +93,8 @@ export class InventoryScreen {
   oncraft: ((recipe: RecipeId, times: number) => void) | null = null
   onclose: (() => void) | null = null
   onescape: (() => void) | null = null
+  /** Mantener la tecla de mirar: true al pulsarla, false al soltarla o al cerrar la pantalla. */
+  onlook: ((on: boolean) => void) | null = null
   onstation: ((action: Extract<ActionData, { kind: 'station' }>) => void) | null = null
   onequip: ((action: Extract<ActionData, { kind: 'equip' | 'unequip' }>) => void) | null = null
   onshop: ((action: Extract<ActionData, { kind: 'shop' }>) => void) | null = null
@@ -100,8 +103,14 @@ export class InventoryScreen {
   private root: HTMLElement
   private slots: SlotView[] = []
   private recipes: RecipeView[] = []
+  /** Un contenedor por grupo, para poder ocultar los que no tocan con la estación abierta. */
+  private recipeGroups: { station: StructureKind | null; root: HTMLElement }[] = []
   private recipesColumn: HTMLElement
   private label: HTMLElement
+  private keysHint: HTMLElement
+  private cameraNotice: HTMLElement
+  /** Se mantiene la tecla de mirar: el ratón gira la cámara y la pantalla no recibe clics. */
+  private camera = false
   private inventory: Inventory | null = null
   /** La casilla elegida con el primer clic, a la espera del segundo. */
   private picked: number | null = null
@@ -209,9 +218,10 @@ export class InventoryScreen {
     el('h2', 'title', this.recipesColumn).textContent = 'Crafteo'
     const list = el('div', 'recipe-list', this.recipesColumn)
     for (const group of RECIPE_GROUPS) {
-      el('h3', 'recipe-group', list).textContent = group.title
+      const groupRoot = el('div', 'recipe-group-box', list)
+      el('h3', 'recipe-group', groupRoot).textContent = group.title
       for (const recipe of group.recipes) {
-        const root = el('div', 'recipe', list)
+        const root = el('div', 'recipe', groupRoot)
         root.title = ITEM_NAMES[recipe.result]
         el('div', 'icon', root).innerHTML = ICONS[recipe.result]
         el('span', 'name', root).textContent = ITEM_NAMES[recipe.result]
@@ -226,6 +236,7 @@ export class InventoryScreen {
         root.addEventListener('click', (e) => this.oncraft?.(recipe.id, e.shiftKey ? CRAFT_MANY : 1))
         this.recipes.push({ recipe, root, cost, reason, key: '' })
       }
+      this.recipeGroups.push({ station: group.station, root: groupRoot })
     }
     el('p', 'hint', this.recipesColumn).textContent = `Clic: fabricar · Mayúsculas + clic: hasta ${CRAFT_MANY}`
 
@@ -261,7 +272,12 @@ export class InventoryScreen {
 
     this.buildShop(panel)
 
-    el('p', 'hint inventory-keys', panel).textContent = 'Tab, E o C: volver al juego · Esc: pausa · W A S D: andar'
+    this.keysHint = el('p', 'hint inventory-keys', panel)
+    this.renderKeysHint()
+    // Con el modo cámara el panel se atenúa y el ratón no toca la pantalla.
+    this.cameraNotice = el('div', 'inventory-camera-notice', this.root)
+    this.cameraNotice.textContent = 'Cámara — suelta la tecla para usar el ratón'
+    this.cameraNotice.hidden = true
     // Con el ratón suelto el clic derecho abriría el menú del navegador.
     this.root.addEventListener('contextmenu', (e) => e.preventDefault())
   }
@@ -273,15 +289,37 @@ export class InventoryScreen {
   /** Cambia las teclas (desde los ajustes) y repinta la ayuda si la pantalla está abierta. */
   setBindings(bindings: Bindings) {
     this.bindings = bindings
+    this.renderKeysHint()
     if (this.open) this.render()
+  }
+
+  /** Abajo, las teclas que cierran la pantalla y la de mirar, con lo que se tenga asignado. */
+  private renderKeysHint() {
+    const b = this.bindings
+    const close = [bindingLabel(b.inventory), bindingLabel(b.recipes)]
+      .filter((label, i, all) => label !== '—' && all.indexOf(label) === i)
+      .join(' o ')
+    this.keysHint.textContent = `${close}: volver al juego · Esc: pausa · W A S D: andar · Mantén ${bindingLabel(b.inventoryCamera)}: mirar`
   }
 
   setOpen(open: boolean) {
     if (open === this.open) return
+    if (!open) this.stopCamera()
     this.root.hidden = !open
     this.picked = null
-    if (open) window.addEventListener('keydown', this.onKey)
-    else window.removeEventListener('keydown', this.onKey)
+    if (open) {
+      // Hasta el primer `updateRecipes` no se enseña ninguna receta de estación: nunca se listan bloqueadas.
+      for (const group of this.recipeGroups) group.root.hidden = group.station !== null
+      window.addEventListener('keydown', this.onKey)
+      window.addEventListener('keyup', this.onKeyUp)
+      window.addEventListener('blur', this.stopCamera)
+      document.addEventListener('visibilitychange', this.onVisibility)
+    } else {
+      window.removeEventListener('keydown', this.onKey)
+      window.removeEventListener('keyup', this.onKeyUp)
+      window.removeEventListener('blur', this.stopCamera)
+      document.removeEventListener('visibilitychange', this.onVisibility)
+    }
     this.render()
   }
 
@@ -294,12 +332,15 @@ export class InventoryScreen {
   }
 
   /**
-   * Recalcula qué recetas se pueden fabricar. Se llama cada frame con la pantalla abierta: depende del inventario,
-   * pero también de dónde está el jugador y de las estaciones que tenga cerca (`world`, el del filtro de envío).
+   * Recalcula qué recetas se pueden fabricar y enseña solo los grupos que valen aquí. Se llama cada frame con la
+   * pantalla abierta: depende del inventario, pero también de dónde está el jugador y de la estación abierta
+   * (`activeStation`, null si no hay ninguna). Nunca se listan recetas de una estación que no esté abierta.
    */
-  updateRecipes(world: CraftWorld, pos: Vec3) {
+  updateRecipes(world: CraftWorld, pos: Vec3, activeStation: StructureKind | null = null) {
     const inventory = this.inventory
     if (!inventory || !this.open) return
+    const visible = new Set(recipeGroupsFor(activeStation).map((group) => group.station))
+    for (const group of this.recipeGroups) group.root.hidden = !visible.has(group.station)
     for (const view of this.recipes) {
       const status = recipeStatus(inventory, view.recipe, world, pos)
       const key = `${status.reason}|${status.cost.map((c) => c.have >= c.amount).join()}`
@@ -485,14 +526,30 @@ export class InventoryScreen {
 
   private onKey = (e: KeyboardEvent) => {
     const b = this.bindings
+    // Mirar con el inventario abierto: el ratón gira la cámara sin tocar la pantalla. La autorrepetición no cuenta.
+    if (binds(b.inventoryCamera, e.code)) {
+      e.preventDefault()
+      if (!e.repeat) this.startCamera()
+      return
+    }
     // Cierran la pantalla las teclas que la abren (`closesInventory`). Tab movería el foco. Mantener la tecla no
-    // cierra y abre: la autorrepetición no cuenta.
+    // cierra y abre: la autorrepetición no cuenta. No se suelta aquí la cámara: `Game` reutiliza la captura del
+    // modo cámara para volver a jugar (o la suelta al pausar).
     if (closesInventory(b, e.code)) {
       e.preventDefault()
       if (!e.repeat) this.onclose?.()
-    } else if (e.code === 'Escape') {
-      if (!e.repeat) this.onescape?.()
-    } else if (hotbarSlotOf(e.code) !== null) {
+      return
+    }
+    if (e.code === 'Escape') {
+      if (!e.repeat) {
+        this.stopCamera()
+        this.onescape?.()
+      }
+      return
+    }
+    // Mientras se mira, las demás teclas no tocan la pantalla.
+    if (this.camera) return
+    if (hotbarSlotOf(e.code) !== null) {
       e.preventDefault()
       const from = this.hovered
       if (e.repeat || from === null) return
@@ -509,6 +566,49 @@ export class InventoryScreen {
     } else if (BLOCKED_KEYS.has(e.code) || binds(b.jump, e.code)) {
       e.preventDefault()
     }
+  }
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    if (binds(this.bindings.inventoryCamera, e.code)) this.stopCamera()
+  }
+
+  private onVisibility = () => {
+    if (document.hidden) this.stopCamera()
+  }
+
+  /** Empieza a mirar: el panel se atenúa, no recibe el ratón y se olvida lo que estuviera elegido. */
+  private startCamera() {
+    if (this.camera) return
+    this.setCamera(true)
+    this.onlook?.(true)
+  }
+
+  /** Suelta la tecla de mirar: vuelve el ratón a la pantalla. */
+  private stopCamera = () => {
+    if (!this.camera) return
+    this.setCamera(false)
+    this.onlook?.(false)
+  }
+
+  /**
+   * El navegador soltó la captura del ratón con el modo cámara puesto (Esc): se deja de mirar sin volver a avisar a
+   * `Game`, que ya lo está haciendo. Así la pantalla vuelve a recibir el ratón en vez de quedarse atenuada.
+   */
+  cancelCamera() {
+    if (!this.camera) return
+    this.setCamera(false)
+  }
+
+  private setCamera(on: boolean) {
+    this.camera = on
+    this.root.classList.toggle('camera', on)
+    document.body.classList.toggle('camera-look', on)
+    this.cameraNotice.hidden = !on
+    if (!on) return
+    this.picked = null
+    this.hovered = null
+    this.dragged = null
+    this.render()
   }
 
   private click(i: number) {

@@ -3,7 +3,7 @@ import type { ActionData } from '../sim/commands'
 import { NO_STATIONS, RECIPES, recipeById, type CraftWorld, type Recipe, type RecipeId } from '../sim/crafting'
 import { Inventory, type ItemId } from '../sim/inventory'
 import { Structures } from '../sim/structures'
-import { CLIENT_STATION_RANGE, clientCraftWorld, CRAFT_MANY, RECIPE_GROUPS, recipeStatus, sendableActions } from './recipes'
+import { CLIENT_STATION_RANGE, clientCraftWorld, CRAFT_MANY, RECIPE_GROUPS, recipeGroupsFor, recipeStatus, sendableActions } from './recipes'
 
 const POS = { x: 0, y: 0, z: 0 }
 const recipe = (id: RecipeId) => recipeById(id)!
@@ -50,6 +50,14 @@ describe('recetas en la pantalla de inventario', () => {
         'mithril_boots',
       ],
     ])
+  })
+
+  it('sin estación abierta solo se listan las recetas sin estación; con mesa o yunque, las suyas', () => {
+    expect(recipeGroupsFor(null).map((g) => g.title)).toEqual(['Sin estación'])
+    expect(recipeGroupsFor('workbench').map((g) => g.title)).toEqual(['Sin estación', 'Mesa de trabajo'])
+    expect(recipeGroupsFor('anvil').map((g) => g.title)).toEqual(['Sin estación', 'Yunque'])
+    // Una estación sin recetas (fogata, horno) no enseña ningún grupo suyo.
+    expect(recipeGroupsFor('campfire').map((g) => g.title)).toEqual(['Sin estación'])
   })
 
   it('con todo, se puede y no hay motivo', () => {

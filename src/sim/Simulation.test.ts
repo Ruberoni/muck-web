@@ -245,17 +245,21 @@ describe('Simulation', () => {
     expect(inventory.count('berry_infusion')).toBe(0)
   })
 
-  it('la hierba curativa se recoge sin herramienta, cura al momento y vuelve a crecer sola', () => {
+  it('la hierba curativa se recoge al interactuar sin herramienta, cura al momento y vuelve a crecer sola', () => {
     const sim = solo(1)
     const { inventory, player } = sim.slot(0)
     const herb = sim.world.props.find((p) => p.kind === 'healing_herb')!
     const look = aimAt(sim, herb)
-    expect(strike(sim, look)).toContainEqual(expect.objectContaining({ type: 'berryTaken', id: herb.id, hp: 0 }))
+    const use = { ...look, buttons: Btn.Use }
+    expect(step(sim, use)).toContainEqual(expect.objectContaining({ type: 'berryTaken', id: herb.id, hp: 0 }))
     expect(inventory.count('healing_herb')).toBe(1)
     expect(herb).toMatchObject({ hp: 0, alive: true })
-    // Sin hierba no da nada, ni se rompe.
-    for (let i = 0; i < 40; i++) step(sim, { ...look, actions: [{ kind: 'swing' }] })
+    // Mantener no recoge otra: es una unidad por pulsación.
+    for (let i = 0; i < 40; i++) step(sim, use)
     expect(inventory.count('healing_herb')).toBe(1)
+    // Soltar y volver a pulsar tampoco da nada: sin hierba no hay nada que recoger, ni se rompe.
+    step(sim, look)
+    expect(step(sim, use).some((e) => e.type === 'berryTaken')).toBe(false)
     expect(herb.alive).toBe(true)
 
     player.health = 40
@@ -287,7 +291,7 @@ describe('Simulation', () => {
 
   describe('golpe en arco', () => {
     /** Un jugador mirando a -Z (yaw 0) con `item`, con enemigos a (dx, dz) de él. */
-    function arc(item: 'iron_sword' | 'iron_axe' | null, spots: [number, number][]) {
+    function arc(item: 'iron_sword' | 'iron_axe' | 'iron_pickaxe' | null, spots: [number, number][]) {
       const sim = solo(1)
       const slot = sim.slot(0)
       if (item) slot.inventory.add(item, 1)
@@ -311,16 +315,31 @@ describe('Simulation', () => {
     })
 
     it('no alcanza a quien está detrás, de lado o demasiado lejos', () => {
-      const { enemies, swing } = arc('iron_sword', [[0, 2], [3, 0.5], [0, -6]])
+      for (const item of ['iron_sword', 'iron_axe', 'iron_pickaxe'] as const) {
+        const { enemies, swing } = arc(item, [[0, 2], [3, 0.5], [0, -6]])
+        swing()
+        for (const e of enemies) expect(e.hp).toBe(e.maxHp)
+      }
+    })
+
+    it('el hacha y el pico alcanzan a dos enemigos de delante, y la mano solo al apuntado', () => {
+      for (const item of ['iron_axe', 'iron_pickaxe'] as const) {
+        const { enemies, swing } = arc(item, [[0, -1.5], [0.4, -2], [-0.4, -2]])
+        swing()
+        // El apuntado es el más cercano y ocupa una plaza: el segundo golpe cae en el siguiente por id.
+        expect(enemies.map((e) => e.hp < e.maxHp)).toEqual([true, true, false])
+      }
+      const { enemies, swing } = arc(null, [[0.6, -2], [-0.6, -2]])
       swing()
       for (const e of enemies) expect(e.hp).toBe(e.maxHp)
     })
 
-    it('las herramientas y la mano solo golpean a lo que apuntan', () => {
-      for (const item of ['iron_axe', null] as const) {
-        const { enemies, swing } = arc(item, [[0.6, -2], [-0.6, -2]])
+    it('el cono de las herramientas es más cerrado que el de la espada', () => {
+      // A unos 53° de la mirada: dentro de los 60° de la espada, fuera de los 45° de hacha y pico.
+      for (const [item, reaches] of [['iron_sword', true], ['iron_axe', false], ['iron_pickaxe', false]] as const) {
+        const { enemies, swing } = arc(item, [[2, -1.5]])
         swing()
-        for (const e of enemies) expect(e.hp).toBe(e.maxHp)
+        expect(enemies[0].hp < enemies[0].maxHp).toBe(reaches)
       }
     })
 
