@@ -1,5 +1,5 @@
 import { STAMINA_REGEN_DELAY } from './constants'
-import type { ItemId } from './inventory'
+import { ITEMS, type ItemDef, type ItemId } from './content/items'
 import type { Player } from './player'
 
 /** Los huecos del equipo: lo que se lleva puesto, fuera de las casillas. Las cuatro piezas de armadura y el escudo. */
@@ -22,21 +22,11 @@ export interface EquipDef {
 
 /**
  * Las cuatro piezas de hierro quitan juntas un 25 % (el peto solo de antes, un 20 %), y las de mithril un 42 % (antes,
- * un 35 %): el peto es la mayor y las botas la menor. Se pueden mezclar.
+ * un 35 %): el peto es la mayor y las botas la menor. Se pueden mezclar. Sale de la sección `equip` de cada item.
  */
-export const EQUIP_DEFS: Partial<Record<ItemId, EquipDef>> = {
-  iron_helmet: { slot: 'head', reduce: 0.05, tier: 'iron' },
-  iron_chestplate: { slot: 'chest', reduce: 0.11, tier: 'iron' },
-  iron_leggings: { slot: 'legs', reduce: 0.06, tier: 'iron' },
-  iron_boots: { slot: 'feet', reduce: 0.03, tier: 'iron' },
-  mithril_helmet: { slot: 'head', reduce: 0.08, tier: 'mithril' },
-  mithril_chestplate: { slot: 'chest', reduce: 0.19, tier: 'mithril' },
-  mithril_leggings: { slot: 'legs', reduce: 0.1, tier: 'mithril' },
-  mithril_boots: { slot: 'feet', reduce: 0.05, tier: 'mithril' },
-  wood_shield: { slot: 'shield', reduce: 0.7 },
-  iron_shield: { slot: 'shield', reduce: 0.8 },
-  crystal_shield: { slot: 'shield', reduce: 0.9 },
-}
+export const EQUIP_DEFS = Object.fromEntries(
+  (Object.entries(ITEMS) as [ItemId, ItemDef][]).flatMap(([id, def]) => (def.equip ? [[id, def.equip]] : [])),
+) as Partial<Record<ItemId, EquipDef>>
 
 export type Equipped = Record<EquipSlot, ItemId | null>
 

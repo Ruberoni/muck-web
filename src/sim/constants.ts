@@ -19,7 +19,7 @@ export const WORLD_BOUND_FACTOR = 0.48
 export const WADE_DEPTH = 0.3
 export const FLOAT_DEPTH = 1.1
 
-export const STAMINA_MAX = 100
+export { STAMINA_MAX } from './tuning'
 export const SPRINT_COST_PER_SEC = 20
 export const JUMP_COST = 10
 export const STAMINA_REGEN_PER_SEC = 15
@@ -75,23 +75,7 @@ export interface ConsumableDef {
   world?: 'calm' | 'forget'
 }
 
-export const CONSUMABLE_DEFS: Partial<Record<ItemId, ConsumableDef>> = {
-  berry: { time: 0.6, food: 15 },
-  // Se puede comer, pero llena poco: compensa asarla.
-  raw_meat: { time: 0.9, food: 8 },
-  cooked_meat: { time: 0.9, food: 45, heal: 15 },
-  berry_infusion: { time: 1, food: 0, regen: { perSec: 2, seconds: 20 } },
-  healing_herb: { time: 0.7, food: 0, heal: 25 },
-  // Llena la resistencia y deja correr sin gastarla: con varias seguidas se corre sin parar.
-  mint: { time: 0.6, food: 0, stamina: STAMINA_MAX, breath: 20 },
-  // Lo que vende el mercader (merchant.ts).
-  healing_potion: { time: 1.1, food: 0, heal: 60 },
-  speed_potion: { time: 1.1, food: 0, speed: { factor: 1.3, seconds: 60 } },
-  stamina_potion: { time: 1.1, food: 0, stamina: STAMINA_MAX, breath: 60 },
-  stone_potion: { time: 1.1, food: 0, guard: { factor: 0.7, seconds: 60 } },
-  calm_incense: { time: 1.2, food: 0, world: 'calm' },
-  forget_amulet: { time: 1, food: 0, world: 'forget' },
-}
+/** Lo que se come o se bebe: el mapa vive en `content/items.ts` y se reexporta aquí por compatibilidad. */
 
 export const MOUSE_SENSITIVITY = 0.002
 export const MAX_PITCH = (89 * Math.PI) / 180
@@ -110,7 +94,6 @@ export const REACH = 3.5
  * mata casi en el mismo tiempo que antes, con menos golpes y más contundentes.
  */
 export const HIT_COOLDOWN = 0.675
-const SWORD_COOLDOWN = 0.42
 /**
  * Segundos desde que empieza un golpe (`playerSwing`, la animación) hasta que pega (`playerStrike`), por clase de
  * arma: casi la mitad del golpe, que es lo que tarda en echarse atrás y caer. Siempre menos que la espera entre golpes.
@@ -224,30 +207,7 @@ export interface ToolDef {
   cooldown?: number
 }
 
-export const TOOL_DEFS: Partial<Record<ItemId, ToolDef>> = {
-  wood_axe: { family: 'axe', tier: 1, damage: 3, attack: 30 },
-  stone_axe: { family: 'axe', tier: 2, damage: 6, attack: 42 },
-  iron_axe: { family: 'axe', tier: 3, damage: 9, attack: 60 },
-  // El mithril no abre nada de nivel 4: da velocidad (abedul y mena de hierro de un golpe) y ataque.
-  mithril_axe: { family: 'axe', tier: 4, damage: 18, attack: 90 },
-  // Un tercio más de ataque que el mithril (×4/3). Tampoco abren nada: son pura velocidad. El hacha hace 30, no 24: con
-  // 24 el árbol muerto seguiría en 2 golpes, los mismos que con la de mithril (tiers.test.ts).
-  meteor_axe: { family: 'axe', tier: 5, damage: 30, attack: 120 },
-  wood_pickaxe: { family: 'pickaxe', tier: 1, damage: 3, attack: 30 },
-  stone_pickaxe: { family: 'pickaxe', tier: 2, damage: 6, attack: 42 },
-  iron_pickaxe: { family: 'pickaxe', tier: 3, damage: 9, attack: 60 },
-  mithril_pickaxe: { family: 'pickaxe', tier: 4, damage: 18, attack: 90 },
-  // El doble que el mithril, no ×4/3: con 24 la roca y la mena de carbón seguirían en 2 golpes, los mismos que con
-  // el de mithril, y tiers.test.ts exige que cada nivel rompa más deprisa lo que el anterior no rompía de un golpe.
-  meteor_pickaxe: { family: 'pickaxe', tier: 5, damage: 36, attack: 120 },
-  // Algo menos de daño que una herramienta de su nivel, pero más cadencia y golpe en arco: las armas para pelear.
-  wood_sword: { family: 'sword', tier: 1, damage: 1, attack: 25, cooldown: SWORD_COOLDOWN },
-  stone_sword: { family: 'sword', tier: 2, damage: 1, attack: 37.5, cooldown: SWORD_COOLDOWN },
-  iron_sword: { family: 'sword', tier: 3, damage: 1, attack: 52.5, cooldown: SWORD_COOLDOWN },
-  mithril_sword: { family: 'sword', tier: 4, damage: 1, attack: 75, cooldown: SWORD_COOLDOWN },
-  // La mejor arma del juego, y la única con más cadencia que las demás espadas.
-  meteor_sword: { family: 'sword', tier: 5, damage: 1, attack: 97.5, cooldown: 0.375 },
-}
+/** Herramientas y armas: el mapa vive en `content/items.ts` y se reexporta aquí por compatibilidad. */
 
 /** Con qué se golpea a un enemigo: una familia de herramienta o, con cualquier otra cosa, la mano. */
 export type WeaponClass = ToolFamily | 'hand'
@@ -962,3 +922,7 @@ export const RESPAWN_SHIELD = 3
 export const GAME_OVER_DELAY = 6
 /** Los montones del inventario de un muerto salen desde esta altura sobre sus pies. */
 export const DEATH_DROP_HEIGHT = 1
+
+// Mapas de contenido derivados del catálogo de items. Se reexportan desde aquí por compatibilidad con los imports
+// existentes; la fuente única es `content/items.ts`.
+export { CONSUMABLE_DEFS, TOOL_DEFS } from './content/items'
