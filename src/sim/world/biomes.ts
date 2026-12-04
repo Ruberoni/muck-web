@@ -1,5 +1,5 @@
 import { createNoise2D } from 'simplex-noise'
-import type { PropKind } from '../props'
+import { PROP_ORDER, PROPS, type PropKind } from '../content/props'
 import { createBiomeRng, WORLD_SEED } from '../random'
 import { DEFAULT_TERRAIN, lift, SAND_LEVEL, type Terrain } from './terrain'
 
@@ -50,17 +50,7 @@ export const DEFAULT_BIOMES = biomesFor(WORLD_SEED, DEFAULT_TERRAIN)
 export const { forestness, mountainness, biomeAt } = DEFAULT_BIOMES
 
 /** Probabilidad de 0 a 1 de que cada tipo de prop arraigue en cada bioma: reparte, pero no cambia cuántos hay. */
-export const BIOME_FLORA: Record<PropKind, Record<Biome, number>> = {
-  tree: { beach: 0, meadow: 0.2, forest: 1, mountain: 0.25 },
-  rock: { beach: 0.5, meadow: 0.5, forest: 0.2, mountain: 1 },
-  bush: { beach: 0, meadow: 1, forest: 0.25, mountain: 0.1 },
-  birch: { beach: 0, meadow: 0.1, forest: 1, mountain: 0 },
-  iron_ore: { beach: 0, meadow: 0, forest: 0, mountain: 1 },
-  darkpine: { beach: 0, meadow: 0, forest: 0, mountain: 1 },
-  mithril_ore: { beach: 0, meadow: 0, forest: 0, mountain: 1 },
-  healing_herb: { beach: 0, meadow: 0.15, forest: 1, mountain: 0 },
-  mint: { beach: 0, meadow: 1, forest: 0.3, mountain: 0 },
-  coal_ore: { beach: 0, meadow: 0.4, forest: 0.3, mountain: 1 },
-  crystal_ore: { beach: 0, meadow: 0, forest: 0, mountain: 1 },
-  deadtree: { beach: 1, meadow: 0.03, forest: 0, mountain: 0.6 },
-}
+export const BIOME_FLORA = Object.fromEntries(PROP_ORDER.map((kind) => [kind, PROPS[kind].biomes])) as Record<
+  PropKind,
+  Record<Biome, number>
+>

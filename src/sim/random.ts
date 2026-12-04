@@ -24,6 +24,8 @@ export function mulberry32(seed: number): Rng {
 export const createTerrainRng = (seed = WORLD_SEED) => mulberry32(seed)
 // El bioma va aparte de los props: cambiar cómo se reparten no cambia los biomas.
 export const createBiomeRng = (seed = WORLD_SEED) => mulberry32(seed ^ 0x4cf5ad43)
+/** Un stream por recurso, con su sal del catálogo. */
+export const createPropRng = (seed = WORLD_SEED, salt = 0) => mulberry32(seed ^ salt)
 // Un stream por tipo de prop, en el orden en que se colocan (props.ts).
 export const createTreeRng = (seed = WORLD_SEED) => mulberry32(seed ^ 0x9e3779b9)
 export const createRockRng = (seed = WORLD_SEED) => mulberry32(seed ^ 0x2545f491)

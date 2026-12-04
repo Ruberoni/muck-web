@@ -1,39 +1,35 @@
-import { PROP_DEFS } from './constants'
 import { SpatialGrid, type Collider } from './collision'
 import type { Emit } from './events'
-import { createBirchRng, createCoalOreRng, createCrystalOreRng, createDeadTreeRng, createBushRng, createDarkpineRng, createHerbRng, createIronOreRng, createMintRng, createMithrilOreRng, createRockRng, createTreeRng, type Rng } from './random'
+import { createPropRng, type Rng } from './random'
 import { BIOME_FLORA } from './world/biomes'
+import {
+  BIRCH_BAND,
+  COAL_ORE_BAND,
+  CRYSTAL_ORE_BAND,
+  DARKPINE_BAND,
+  IRON_ORE_BAND,
+  MITHRIL_ORE_BAND,
+  PROP_COUNTS,
+  PROP_DEFS,
+  PROP_ORDER,
+  PROPS,
+  SPAWN_PROPS,
+  type PropContentDef,
+  type PropKind,
+} from './content/props'
 import { DEFAULT_ISLAND, type Island } from './world/island'
-import { lift, MAX_SLOPE, ROCK_LEVEL, SAND_LEVEL, slopeLimit, WATER_LEVEL, WORLD_SIZE } from './world/terrain'
+import { MAX_SLOPE, ROCK_LEVEL, SAND_LEVEL, slopeLimit, WORLD_SIZE } from './world/terrain'
 
-const TREE_COUNT = 180
-const ROCK_COUNT = 60
-const BUSH_COUNT = 45
-export const BIRCH_COUNT = 40
-export const IRON_ORE_COUNT = 40
-export const DARKPINE_COUNT = 20
-export const MITHRIL_ORE_COUNT = 16
-export const HERB_COUNT = 30
-export const COAL_ORE_COUNT = 30
-export const CRYSTAL_ORE_COUNT = 12
-export const DEADTREE_COUNT = 24
-export const MINT_COUNT = 30
-/** Las rocas llegan hasta la arena; el resto de lo que crece en el suelo, solo hasta la hierba. */
-const ROCK_MIN_HEIGHT = 0.4
-/**
- * Franjas de altura del terreno (en el centro) de algunos tipos: las de las menas no se solapan entre sí. Se dan en la
- * altura de antes de elevar las montañas y pasan por `lift`, así que caen en las mismas laderas.
- */
-const band = (min: number, max: number) => ({ min: lift(min), max: lift(max) })
-export const BIRCH_BAND = band(3, 6)
-export const IRON_ORE_BAND = band(6, 8.5)
-export const DARKPINE_BAND = band(6, 9)
-/** Las cimas. */
-export const MITHRIL_ORE_BAND = band(8.5, Infinity)
-/** Entre la pradera y la montaña: se encuentra pronto, con el pico de madera. */
-export const COAL_ORE_BAND = band(3, 8)
-/** En las cimas, como el mithril. */
-export const CRYSTAL_ORE_BAND = band(8, Infinity)
+export const BIRCH_COUNT = PROPS.birch.count
+export const IRON_ORE_COUNT = PROPS.iron_ore.count
+export const DARKPINE_COUNT = PROPS.darkpine.count
+export const MITHRIL_ORE_COUNT = PROPS.mithril_ore.count
+export const HERB_COUNT = PROPS.healing_herb.count
+export const COAL_ORE_COUNT = PROPS.coal_ore.count
+export const CRYSTAL_ORE_COUNT = PROPS.crystal_ore.count
+export const DEADTREE_COUNT = PROPS.deadtree.count
+export const MINT_COUNT = PROPS.mint.count
+export { BIRCH_BAND, COAL_ORE_BAND, CRYSTAL_ORE_BAND, DARKPINE_BAND, IRON_ORE_BAND, MITHRIL_ORE_BAND, PROP_COUNTS }
 /** Los tipos que salen después de los arbustos no se colocan a menos de esto (hasta su borde) del punto de aparición. */
 export const SPAWN_EXCLUSION = 8
 /** Intentos por prop de cada tipo: sobran (el test de cantidad exacta lo vigila). */
@@ -65,31 +61,13 @@ export const BUSH_RADIUS = 0.75
 export const BUSH_SQUASH = 0.75
 export const BUSH_LIFT = 0.45
 
-export type PropKind = keyof typeof PROP_DEFS
+export type { PropKind } from './content/props'
 
-/** Cuántos hay de cada tipo en la isla de siempre: el bioma decide dónde salen, no cuántos (islands.ts comprueba que quepan). */
-/**
- * Cuántos hay de cada tipo en `island`: los de la isla de siempre por lo que crece su lado elevado a 1,5. Algo menos que
- * su superficie: en una grande hay más sitio vacío entre zonas, y caminar es parte del juego.
- */
+/** Cuántos hay de cada tipo en `island`: los de la isla de siempre por lo que crece su lado elevado a 1,5. Algo menos que
+ * su superficie: en una grande hay más sitio vacío entre zonas, y caminar es parte del juego. */
 export function propCounts(island: Island): Record<PropKind, number> {
   const scale = (island.size / WORLD_SIZE) ** 1.5
   return Object.fromEntries(Object.entries(PROP_COUNTS).map(([kind, count]) => [kind, Math.round(count * scale)])) as Record<PropKind, number>
-}
-
-export const PROP_COUNTS: Record<PropKind, number> = {
-  tree: TREE_COUNT,
-  rock: ROCK_COUNT,
-  bush: BUSH_COUNT,
-  birch: BIRCH_COUNT,
-  iron_ore: IRON_ORE_COUNT,
-  darkpine: DARKPINE_COUNT,
-  mithril_ore: MITHRIL_ORE_COUNT,
-  healing_herb: HERB_COUNT,
-  coal_ore: COAL_ORE_COUNT,
-  crystal_ore: CRYSTAL_ORE_COUNT,
-  deadtree: DEADTREE_COUNT,
-  mint: MINT_COUNT,
 }
 
 /**
@@ -192,127 +170,52 @@ export function buildPropPlacements(island: Island = DEFAULT_ISLAND): PropPlacem
     }
   }
 
-  const treeRng = createTreeRng(island.seed)
-  scatter(treeRng, counts.tree, (x, z, y) => {
-    const scale = 0.8 + treeRng() * 0.6
-    const rotation = treeRng() * Math.PI * 2
-    if (y < SAND_LEVEL + 0.3 || y > ROCK_LEVEL || island.slopeAt(x, z) > MAX_SLOPE) return null
-    return { kind: 'tree', x, y: y - 0.1, z, radius: TRUNK_BOTTOM_RADIUS * scale, rotX: 0, rotY: rotation, scaleX: scale, scaleY: scale, scaleZ: scale }
-  })
+  const scatterKind = (kind: PropKind) => {
+    const def = PROPS[kind]
+    const rng = createPropRng(island.seed, def.salt)
+    scatter(rng, counts[kind], (x, z, y) => sampleProp(kind, def, rng, x, z, y, island))
+  }
 
-  const rockRng = createRockRng(island.seed)
-  scatter(rockRng, counts.rock, (x, z, y) => {
-    const sx = 0.8 + rockRng() * 1.4
-    const sy = 0.5 + rockRng() * 0.7
-    const sz = 0.8 + rockRng() * 1.4
-    const rx = rockRng() * Math.PI
-    const ry = rockRng() * Math.PI * 2
-    if (y < ROCK_MIN_HEIGHT || island.slopeAt(x, z) > slopeLimit(y, MAX_SLOPE * 1.5)) return null
-    // Algo hundidas para que no parezcan apoyadas en un punto. El icosaedro tiene radio 1:
-    // max(sx, sz) cubre sus vértices en XZ.
-    return { kind: 'rock', x, y: y - sy * 0.3, z, radius: Math.max(sx, sz) * ROCK_RADIUS, rotX: rx * 0.2, rotY: ry, scaleX: sx, scaleY: sy, scaleZ: sz }
-  })
-
-  const bushRng = createBushRng(island.seed)
-  scatter(bushRng, counts.bush, (x, z, y) => {
-    const scale = 0.8 + bushRng() * 0.4
-    const rotation = bushRng() * Math.PI * 2
-    if (y < SAND_LEVEL + 0.3 || y > ROCK_LEVEL || island.slopeAt(x, z) > MAX_SLOPE) return null
-    return { kind: 'bush', x, y: y - 0.05, z, radius: BUSH_RADIUS * scale, rotX: 0, rotY: rotation, scaleX: scale, scaleY: scale, scaleZ: scale }
-  })
-
-  // Los demás no se acercan al punto de aparición que dan estos.
+  // Los tres primeros deciden el punto de aparición; el resto se coloca después y se queda lejos de él.
+  for (const kind of SPAWN_PROPS) scatterKind(kind)
   spawn = findSpawn(grid, island)
-
-  const birchRng = createBirchRng(island.seed)
-  scatter(birchRng, counts.birch, (x, z, y) => {
-    const scale = 0.9 + birchRng() * 0.4
-    const rotation = birchRng() * Math.PI * 2
-    if (y < BIRCH_BAND.min || y > BIRCH_BAND.max || island.slopeAt(x, z) > MAX_SLOPE) return null
-    return { kind: 'birch', x, y: y - 0.1, z, radius: TRUNK_BOTTOM_RADIUS * scale, rotX: 0, rotY: rotation, scaleX: scale, scaleY: scale, scaleZ: scale }
-  })
-
-  const oreRng = createIronOreRng(island.seed)
-  scatter(oreRng, counts.iron_ore, (x, z, y) => {
-    const sx = 0.8 + oreRng() * 0.8
-    const sy = 0.6 + oreRng() * 0.5
-    const sz = 0.8 + oreRng() * 0.8
-    const rx = oreRng() * Math.PI
-    const ry = oreRng() * Math.PI * 2
-    if (y < IRON_ORE_BAND.min || y > IRON_ORE_BAND.max || island.slopeAt(x, z) > slopeLimit(y, MAX_SLOPE * 1.5)) return null
-    // Como las rocas: algo hundidas, y max(sx, sz) cubre los vértices del icosaedro en XZ.
-    return { kind: 'iron_ore', x, y: y - sy * 0.3, z, radius: Math.max(sx, sz) * ROCK_RADIUS, rotX: rx * 0.2, rotY: ry, scaleX: sx, scaleY: sy, scaleZ: sz }
-  })
-
-  const pineRng = createDarkpineRng(island.seed)
-  scatter(pineRng, counts.darkpine, (x, z, y) => {
-    const scale = 1.2 + pineRng() * 0.4
-    const rotation = pineRng() * Math.PI * 2
-    if (y < DARKPINE_BAND.min || y > DARKPINE_BAND.max || island.slopeAt(x, z) > slopeLimit(y, MAX_SLOPE)) return null
-    return { kind: 'darkpine', x, y: y - 0.1, z, radius: TRUNK_BOTTOM_RADIUS * scale, rotX: 0, rotY: rotation, scaleX: scale, scaleY: scale, scaleZ: scale }
-  })
-
-  const mithrilRng = createMithrilOreRng(island.seed)
-  scatter(mithrilRng, counts.mithril_ore, (x, z, y) => {
-    // Más pequeñas que las de hierro: caben más en las cimas.
-    const sx = 0.6 + mithrilRng() * 0.4
-    const sy = 0.6 + mithrilRng() * 0.4
-    const sz = 0.6 + mithrilRng() * 0.4
-    const rx = mithrilRng() * Math.PI
-    const ry = mithrilRng() * Math.PI * 2
-    if (y < MITHRIL_ORE_BAND.min || y > MITHRIL_ORE_BAND.max || island.slopeAt(x, z) > slopeLimit(y, MAX_SLOPE * 1.5)) return null
-    return { kind: 'mithril_ore', x, y: y - sy * 0.3, z, radius: Math.max(sx, sz) * ROCK_RADIUS, rotX: rx * 0.2, rotY: ry, scaleX: sx, scaleY: sy, scaleZ: sz }
-  })
-
-  const herbRng = createHerbRng(island.seed)
-  scatter(herbRng, counts.healing_herb, (x, z, y) => {
-    const scale = 0.9 + herbRng() * 0.4
-    const rotation = herbRng() * Math.PI * 2
-    if (y < SAND_LEVEL + 0.3 || y > ROCK_LEVEL || island.slopeAt(x, z) > MAX_SLOPE) return null
-    return { kind: 'healing_herb', x, y: y - 0.02, z, radius: HERB_RADIUS * scale, rotX: 0, rotY: rotation, scaleX: scale, scaleY: scale, scaleZ: scale }
-  })
-
-  const coalRng = createCoalOreRng(island.seed)
-  scatter(coalRng, counts.coal_ore, (x, z, y) => {
-    const sx = 0.8 + coalRng() * 0.6
-    const sy = 0.6 + coalRng() * 0.4
-    const sz = 0.8 + coalRng() * 0.6
-    const rx = coalRng() * Math.PI
-    const ry = coalRng() * Math.PI * 2
-    if (y < COAL_ORE_BAND.min || y > COAL_ORE_BAND.max || island.slopeAt(x, z) > slopeLimit(y, MAX_SLOPE * 1.5)) return null
-    return { kind: 'coal_ore', x, y: y - sy * 0.3, z, radius: Math.max(sx, sz) * ROCK_RADIUS, rotX: rx * 0.2, rotY: ry, scaleX: sx, scaleY: sy, scaleZ: sz }
-  })
-
-  const crystalRng = createCrystalOreRng(island.seed)
-  scatter(crystalRng, counts.crystal_ore, (x, z, y) => {
-    const sx = 0.6 + crystalRng() * 0.4
-    const sy = 0.6 + crystalRng() * 0.4
-    const sz = 0.6 + crystalRng() * 0.4
-    const rx = crystalRng() * Math.PI
-    const ry = crystalRng() * Math.PI * 2
-    if (y < CRYSTAL_ORE_BAND.min || y > CRYSTAL_ORE_BAND.max || island.slopeAt(x, z) > slopeLimit(y, MAX_SLOPE * 1.5)) return null
-    return { kind: 'crystal_ore', x, y: y - sy * 0.3, z, radius: Math.max(sx, sz) * ROCK_RADIUS, rotX: rx * 0.2, rotY: ry, scaleX: sx, scaleY: sy, scaleZ: sz }
-  })
-
-  const deadRng = createDeadTreeRng(island.seed)
-  scatter(deadRng, counts.deadtree, (x, z, y) => {
-    const scale = 0.9 + deadRng() * 0.4
-    const rotation = deadRng() * Math.PI * 2
-    // También en la arena, a diferencia de los vivos.
-    if (y < WATER_LEVEL + 0.4 || y > ROCK_LEVEL || island.slopeAt(x, z) > MAX_SLOPE) return null
-    return { kind: 'deadtree', x, y: y - 0.1, z, radius: TRUNK_BOTTOM_RADIUS * scale, rotX: 0, rotY: rotation, scaleX: scale, scaleY: scale, scaleZ: scale }
-  })
-
-  // La última: no mueve los ids ni las posiciones de lo anterior.
-  const mintRng = createMintRng(island.seed)
-  scatter(mintRng, counts.mint, (x, z, y) => {
-    const scale = 0.9 + mintRng() * 0.4
-    const rotation = mintRng() * Math.PI * 2
-    if (y < SAND_LEVEL + 0.3 || y > ROCK_LEVEL || island.slopeAt(x, z) > MAX_SLOPE) return null
-    return { kind: 'mint', x, y: y - 0.02, z, radius: HERB_RADIUS * scale, rotX: 0, rotY: rotation, scaleX: scale, scaleY: scale, scaleZ: scale }
-  })
+  for (const kind of PROP_ORDER) if (!SPAWN_PROPS.includes(kind)) scatterKind(kind)
 
   return placements
+}
+
+/** Si el sitio cumple la altura y la pendiente del recurso. */
+function fits(def: PropContentDef, island: Island, x: number, z: number, y: number) {
+  if (y < def.minY || y > def.maxY) return false
+  if (def.band && (y < def.band.min || y > def.band.max)) return false
+  const slope = island.slopeAt(x, z)
+  return def.slope.check === 'raw' ? slope <= def.slope.value : slope <= slopeLimit(y, def.slope.value)
+}
+
+/** Un prop del tipo `kind`: consume el mismo número de tiradas del stream que antes de centralizar el catálogo. */
+function sampleProp(
+  kind: PropKind,
+  def: PropContentDef,
+  rng: Rng,
+  x: number,
+  z: number,
+  y: number,
+  island: Island,
+): Omit<PropPlacement, 'id'> | null {
+  const shape = def.shape
+  if (shape.kind === 'tree') {
+    const scale = shape.scaleMin + rng() * shape.scaleSpan
+    const rotation = rng() * Math.PI * 2
+    if (!fits(def, island, x, z, y)) return null
+    return { kind, x, y: y + shape.yOffset, z, radius: shape.radius * scale, rotX: 0, rotY: rotation, scaleX: scale, scaleY: scale, scaleZ: scale }
+  }
+  const sx = shape.sxMin + rng() * shape.sxSpan
+  const sy = shape.syMin + rng() * shape.sySpan
+  const sz = shape.szMin + rng() * shape.szSpan
+  const rx = rng() * Math.PI
+  const ry = rng() * Math.PI * 2
+  if (!fits(def, island, x, z, y)) return null
+  return { kind, x, y: y - sy * 0.3, z, radius: Math.max(sx, sz) * shape.radius, rotX: rx * 0.2, rotY: ry, scaleX: sx, scaleY: sy, scaleZ: sz }
 }
 
 /** Si un círculo en (x, z) queda a menos de 1 m de algún prop de la rejilla. */
