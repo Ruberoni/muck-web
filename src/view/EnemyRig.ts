@@ -133,6 +133,11 @@ export class EnemyRig {
     })
   }
 
+  /** Proyecta sombra o no. Los enemigos lejanos no la proyectan: es el pase más caro de la noche. */
+  setCastShadow(on: boolean) {
+    for (const mesh of this.meshes) mesh.castShadow = on
+  }
+
   private setLoop(name: string, timeScale: number) {
     const clip = this.clips.get(name) ?? this.clips.get(this.names.idle)
     if (!clip) return

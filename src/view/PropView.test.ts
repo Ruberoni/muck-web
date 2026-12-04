@@ -138,6 +138,17 @@ describe('PropView con los modelos de naturaleza', () => {
     expect(shown(tree.id)).toEqual([])
   })
 
+  it('cambiar la distancia de LOD rehace las bandas sin esperar a moverse', () => {
+    current = withModels()
+    const p = { x: tree.x + LOD_DISTANCE - 5, z: tree.z }
+    current.updateLod(p)
+    expect(shown(tree.id)).toEqual([0, 0])
+    // El mismo punto: sin invalidar, `lodFrom` haría que no se recalculara.
+    current.lodDistance = 35
+    current.updateLod(p)
+    expect(shown(tree.id)).toEqual([1, 1])
+  })
+
   it('con varias cámaras se queda con la versión de cerca si cualquiera la tiene cerca', () => {
     current = withModels()
     // Lejos de la primera cámara, cerca de la segunda: se ve entero.

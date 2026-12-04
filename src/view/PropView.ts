@@ -189,8 +189,8 @@ const LOD_MARGIN = 4
 const LOD_STEP = 3
 
 /** 0 de cerca, 1 de lejos y 2 tapado por la niebla, a `distance`; con margen respecto a `band`, la que tenía. */
-function bandAt(distance: number, band: number): 0 | 1 | 2 {
-  const near = LOD_DISTANCE + (band === 0 ? LOD_MARGIN : -LOD_MARGIN)
+function bandAt(distance: number, band: number, lodDistance = LOD_DISTANCE): 0 | 1 | 2 {
+  const near = lodDistance + (band === 0 ? LOD_MARGIN : -LOD_MARGIN)
   const fog = CULL_DISTANCE + (band === 2 ? -LOD_MARGIN : LOD_MARGIN)
   return distance < near ? 0 : distance < fog ? 1 : 2
 }
@@ -255,6 +255,8 @@ export class PropView {
   private scratch = new THREE.Matrix4()
   /** Las colocaciones de las que sale (Game la rehace si la isla cambia). */
   readonly placements: readonly PropPlacement[]
+  /** Distancia a la que se cambia al modelo simplificado. Se puede bajar en modos de rendimiento. */
+  lodDistance = LOD_DISTANCE
   /** Con los modelos: los meshes que se han añadido, qué versión se ve de cada prop y desde dónde se miró. */
   private modelMeshes: THREE.InstancedMesh[] = []
   private modelGroups: ModelGroup[] = []
@@ -262,6 +264,8 @@ export class PropView {
   private band: Uint8Array
   private modelled: number[] = []
   private lodFrom: { x: number; z: number }[] | null = null
+  /** Distancia de LOD con la que se calcularon las bandas: si cambia (modo rendimiento), hay que rehacerlas. */
+  private lodFromDistance = LOD_DISTANCE
 
   constructor(placements: readonly PropPlacement[]) {
     this.placements = placements
@@ -275,6 +279,10 @@ export class PropView {
       }),
     ) as Record<PropKind, THREE.InstancedMesh[]>
     const [bushes, ...berries] = meshesOf.bush
+    // Las bayas y las flores son diminutas y multiplican el pase de sombras: no proyectan.
+    for (const mesh of berries) mesh.castShadow = false
+    for (const mesh of meshesOf.healing_herb) mesh.castShadow = false
+    for (const mesh of meshesOf.mint) mesh.castShadow = false
     this.byKind = meshesOf
     this.meshes = { trunks: meshesOf.tree[0], foliage: meshesOf.tree[1], rocks: meshesOf.rock[0], bushes, berries }
     this.allMeshes = kinds.flatMap((kind) => meshesOf[kind])
@@ -371,18 +379,20 @@ export class PropView {
     const points = Array.isArray(camera) ? camera : [camera]
     if (!this.modelled.length) return
     if (
+      this.lodDistance === this.lodFromDistance &&
       this.lodFrom &&
       this.lodFrom.length === points.length &&
       points.every((p, i) => Math.hypot(p.x - this.lodFrom![i]!.x, p.z - this.lodFrom![i]!.z) < LOD_STEP)
     )
       return
+    this.lodFromDistance = this.lodDistance
     this.lodFrom = points.map((p) => ({ x: p.x, z: p.z }))
     let changed = false
     for (const id of this.modelled) {
       const p = this.placements[id]
       let distance = Infinity
       for (const point of points) distance = Math.min(distance, Math.hypot(p.x - point.x, p.z - point.z))
-      const band = bandAt(distance, this.band[id])
+      const band = bandAt(distance, this.band[id], this.lodDistance)
       if (band === this.band[id]) continue
       this.band[id] = band
       changed = true

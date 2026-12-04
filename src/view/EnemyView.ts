@@ -38,6 +38,16 @@ const FLINCH_FORCE: Record<WeaponClass, number> = { hand: 0.7, sword: 1, axe: 1.
 const FLINCH_EFFICACY: Record<HitEfficacy, number> = { effective: 1.2, normal: 1, resisted: 0.6 }
 /** La escala del trasgo: un perro reacciona menos y un Coloso ya entra por pesado. */
 const FLINCH_REFERENCE_SCALE = 1.25
+/**
+ * Los enemigos lejanos no necesitan animarse a 60 Hz ni proyectar sombra. A partir de aquí se actualiza su
+ * mezclador a 30 Hz y luego a 10 Hz; la sombra solo se dibuja para los que están cerca del jugador. En una noche
+ * con 12 mobs esto quita trabajo de esqueleto y, sobre todo, del pase de sombras.
+ */
+const ANIMATION_NEAR = 18
+const ANIMATION_FAR = 45
+const ANIMATION_FAR_HZ = 30
+const ANIMATION_VERY_FAR_HZ = 10
+const SHADOW_RANGE = 22
 
 // El cuerpo es también la hitbox (sim/aim.ts).
 const bodyGeometry = new THREE.IcosahedronGeometry(ENEMY_BODY_RADIUS, 0)
@@ -117,6 +127,9 @@ const rockMaterial = standard('#8a877c')
 const emberMaterial = new THREE.MeshStandardMaterial({ color: '#4a403a', emissive: '#ff5a1f', emissiveIntensity: 0.8, flatShading: true })
 // Sin iluminación: los ojos se ven de noche.
 const eyes = (color: string) => ({ geometry: eyeGeometry, material: new THREE.MeshBasicMaterial({ color }), castShadow: false })
+// Proyecta la sombra de un enemigo con modelo sin pasar su esqueleto por el pase de sombras: no escribe color ni
+// profundidad en la vista normal, solo existe para el mapa de sombras.
+const shadowProxyMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
 
 /** El aspecto de un tipo de enemigo: el cuerpo (también la hitbox) con su destello, y los detalles sin hitbox. */
 interface EnemyLook {
@@ -170,6 +183,15 @@ interface EnemyModel {
   speed: number
   body: THREE.Mesh
   held: THREE.Mesh | null
+  /** Caja invisible que proyecta la sombra cuando el modelo animado está puesto. */
+  shadowProxy: THREE.Mesh | null
+  /** Los detalles con hitbox aparte (cuernos, ojos, rocas…): se guardan para apagar su sombra a lo lejos. */
+  details: { mesh: THREE.Mesh; shadow: boolean }[]
+  /** Distancia al jugador en el último frame y si está proyectando sombra. */
+  distance: number
+  shadows: boolean
+  /** Tiempo acumulado para actualizar el mezclador a menos Hz cuando está lejos. */
+  animAcc: number
   /** Dónde se dibujó en el último frame (al morir se queda ahí). */
   x: number
   z: number
@@ -206,6 +228,10 @@ export class EnemyView {
   readonly group = new THREE.Group()
   private models = new Map<number, EnemyModel>()
   private seen = new Set<number>()
+  /** Solo para medir: no actualiza los mezcladores (la pose se queda congelada). */
+  animationPaused = false
+  /** Si el mapa de sombras está activo. Apagado, los proxies de sombra no se dibujan siquiera. */
+  shadowsEnabled = true
 
   /** `source`: de dónde salen los modelos animados (sin ella, solo los de cajas). */
   constructor(private source: EnemyModelSource | null = null) {}
@@ -294,7 +320,7 @@ export class EnemyView {
   }
 
   /** Por frame: coloca los modelos entre el paso anterior y el actual (alpha = 1: posición simulada). */
-  update(dt: number, enemies: readonly EnemyData[], alpha: number) {
+  update(dt: number, enemies: readonly EnemyData[], alpha: number, viewer: { x: number; z: number } = { x: 0, z: 0 }) {
     this.seen.clear()
     for (const e of enemies) {
       this.seen.add(e.id)
@@ -318,7 +344,17 @@ export class EnemyView {
         model.dying = model.rig ? model.rig.deathTime + SINK_TIME : DEATH_TIME
         model.rig?.die()
       }
-      model.rig?.update(dt, model.speed)
+      // Los lejanos animan menos y no proyectan sombra; los cercanos, como siempre.
+      model.distance = Math.hypot(model.x - viewer.x, model.z - viewer.z)
+      this.setShadow(model, model.distance <= SHADOW_RANGE)
+      if (dt > 0 && model.rig && !this.animationPaused) {
+        const hz = model.distance < ANIMATION_NEAR ? 0 : model.distance < ANIMATION_FAR ? ANIMATION_FAR_HZ : ANIMATION_VERY_FAR_HZ
+        model.animAcc += dt
+        if (hz === 0 || model.animAcc >= 1 / hz) {
+          model.rig.update(model.animAcc, model.speed)
+          model.animAcc = 0
+        }
+      }
       model.lunge = Math.max(0, model.lunge - dt)
       model.stagger = Math.max(0, model.stagger - dt)
       model.flinch = Math.max(0, model.flinch - dt)
@@ -335,6 +371,29 @@ export class EnemyView {
     this.group.updateMatrixWorld()
   }
 
+  /** Enciende o apaga las sombras de un enemigo, sin recorrer sus mallas si no ha cambiado. */
+  private setShadow(model: EnemyModel, on: boolean) {
+    if (model.shadows === on) return
+    model.shadows = on
+    model.body.castShadow = on
+    for (const { mesh, shadow } of model.details) mesh.castShadow = on && shadow
+    if (model.held) model.held.castShadow = on
+    if (model.shadowProxy) {
+      model.shadowProxy.visible = this.shadowsEnabled
+      model.shadowProxy.castShadow = on && this.shadowsEnabled
+    }
+  }
+
+  /** Apaga o enciende el mapa de sombras: los proxies dejan de dibujarse cuando no hace falta. */
+  setShadowsEnabled(on: boolean) {
+    this.shadowsEnabled = on
+    for (const model of this.models.values()) {
+      if (!model.shadowProxy) continue
+      model.shadowProxy.visible = on
+      model.shadowProxy.castShadow = model.shadows && on
+    }
+  }
+
   /** Reinicio de partida: quita todos los modelos sin desvanecerlos. */
   reset() {
     for (const [id, model] of this.models) this.remove(id, model)
@@ -349,6 +408,16 @@ export class EnemyView {
     for (const child of model.object.children) child.visible = false
     // El de cajas va escalado por su tipo; el modelo, por su ajuste a la hitbox (el objeto ya lleva la escala).
     model.object.add(rig.root)
+    rig.root.userData.enemyRig = true
+    // La sombra la proyecta una caja barata, no el esqueleto del modelo: el pase de sombras es el más caro de noche.
+    const proxy = new THREE.Mesh(bodyGeometry, shadowProxyMaterial)
+    proxy.castShadow = model.shadows && this.shadowsEnabled
+    proxy.visible = this.shadowsEnabled
+    proxy.raycast = () => {}
+    proxy.userData.shadowProxy = true
+    model.object.add(proxy)
+    model.shadowProxy = proxy
+    rig.setCastShadow(false)
     model.rig = rig
   }
 
@@ -358,9 +427,11 @@ export class EnemyView {
     const body = new THREE.Mesh(look.body, look.material)
     body.castShadow = true
     object.add(body)
+    const details: { mesh: THREE.Mesh; shadow: boolean }[] = []
     for (const { geometry, material, castShadow } of look.details) {
       const mesh = new THREE.Mesh(geometry, material)
       mesh.castShadow = castShadow
+      details.push({ mesh, shadow: castShadow })
       object.add(mesh)
     }
     // Para reconocerlo en un raycast contra la vista (test de paridad con sim/aim.ts).
@@ -373,7 +444,7 @@ export class EnemyView {
       object.add(held)
     }
     this.group.add(object)
-    const model: EnemyModel = { type, look: mobLook, object, rig: null, speed: 0, body, held, x, z, yaw: 0, walk: 0, lunge: 0, charge: 'idle', stagger: 0, flinch: 0, flinchTotal: 1, flinchDX: 0, flinchDZ: 0, flinchRX: 0, flinchRZ: 0, flinchSquash: 0, flinchAmp: 0, dying: null }
+    const model: EnemyModel = { type, look: mobLook, object, rig: null, speed: 0, body, held, shadowProxy: null, details, distance: Infinity, shadows: true, animAcc: 0, x, z, yaw: 0, walk: 0, lunge: 0, charge: 'idle', stagger: 0, flinch: 0, flinchTotal: 1, flinchDX: 0, flinchDZ: 0, flinchRX: 0, flinchRZ: 0, flinchSquash: 0, flinchAmp: 0, dying: null }
     this.models.set(id, model)
     return model
   }

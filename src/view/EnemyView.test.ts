@@ -282,8 +282,9 @@ describe('EnemyView con modelos', () => {
     view.update(STEP, enemies.list, 1)
     expect(source.asked).toEqual(['goblin:1'])
     const object = view.group.children[0] as THREE.Group
-    const rig = object.children.at(-1)!
-    expect(object.children.slice(0, -1).every((c) => !c.visible)).toBe(true)
+    const rig = object.children.find((c) => c.userData.enemyRig)!
+    const visuals = object.children.filter((c) => c !== rig && !c.userData.shadowProxy)
+    expect(visuals.every((c) => !c.visible)).toBe(true)
     expect(object.children[0].userData.enemy).toBe(e.id)
     // Solo las piezas de su apariencia.
     expect(rig.children.map((c) => c.name)).toEqual(['noche__Cuerpo'])

@@ -1401,7 +1401,7 @@ export class Game {
     }
     this.showDaze(staged ? 0 : daze.amount)
     this.showBurn(staged || !slot.alive ? 0 : p.burnLeft, time)
-    this.enemyView.update(dt, enemies.list, alpha)
+    this.enemyView.update(dt, enemies.list, alpha, this.renderPos)
     // El enemigo que muera del próximo golpe ya no estará en la lista: su sitio, para lo que salta del golpe.
     this.enemiesSeen.clear()
     for (const e of enemies.list) this.enemiesSeen.set(e.id, { type: e.type, look: e.look, x: e.pos.x, z: e.pos.z })
