@@ -10,50 +10,16 @@ export interface CraftWorld {
 /** Un mundo sin estaciones. */
 export const NO_STATIONS: CraftWorld = { nearStation: () => false }
 
-/** Identificador estable de una receta: es lo que viaja en `craft` y en `playerCrafted`. */
-export type RecipeId =
-  | 'wood_axe'
-  | 'wood_pickaxe'
-  | 'campfire'
-  | 'workbench'
-  | 'stone_axe'
-  | 'stone_pickaxe'
-  | 'furnace'
-  | 'anvil'
-  | 'iron_axe'
-  | 'iron_pickaxe'
-  | 'mithril_axe'
-  | 'mithril_pickaxe'
-  | 'wood_sword'
-  | 'stone_sword'
-  | 'iron_sword'
-  | 'mithril_sword'
-  | 'meteor_axe'
-  | 'meteor_pickaxe'
-  | 'meteor_sword'
-  | 'wood_shield'
-  | 'iron_shield'
-  | 'crystal_shield'
-  | 'iron_chestplate'
-  | 'mithril_chestplate'
-  | 'iron_helmet'
-  | 'iron_leggings'
-  | 'iron_boots'
-  | 'mithril_helmet'
-  | 'mithril_leggings'
-  | 'mithril_boots'
-  | 'distiller'
-
 export interface Recipe {
   id: RecipeId
   result: ItemId
-  cost: { item: ItemId; amount: number }[]
+  cost: readonly { item: ItemId; amount: number }[]
   /** Estructura que hay que tener cerca (la fogata también cuenta como estación); null, en cualquier sitio. */
   station: StructureKind | null
 }
 
 // El orden solo sirve para la UI: es el de la columna de recetas de la pantalla de inventario.
-export const RECIPES: readonly Recipe[] = [
+const RECIPE_DATA = [
   { id: 'wood_axe', result: 'wood_axe', cost: [{ item: 'wood', amount: 5 }], station: null },
   { id: 'wood_pickaxe', result: 'wood_pickaxe', cost: [{ item: 'wood', amount: 5 }], station: null },
   { id: 'campfire', result: 'campfire', cost: [{ item: 'wood', amount: 6 }, { item: 'stone', amount: 3 }], station: null },
@@ -87,7 +53,11 @@ export const RECIPES: readonly Recipe[] = [
   { id: 'mithril_chestplate', result: 'mithril_chestplate', cost: [{ item: 'mithril_bar', amount: 5 }], station: 'anvil' },
   { id: 'mithril_leggings', result: 'mithril_leggings', cost: [{ item: 'mithril_bar', amount: 4 }], station: 'anvil' },
   { id: 'mithril_boots', result: 'mithril_boots', cost: [{ item: 'mithril_bar', amount: 2 }], station: 'anvil' },
-]
+] as const
+
+export type RecipeId = (typeof RECIPE_DATA)[number]['id']
+
+export const RECIPES: readonly Recipe[] = RECIPE_DATA
 
 const BY_ID = new Map<string, Recipe>(RECIPES.map((r) => [r.id, r]))
 

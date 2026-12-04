@@ -16,32 +16,39 @@ export interface ItemDef {
   tool?: ToolDef
   equip?: EquipDef
   consumable?: ConsumableDef
+  /** Lo que el mercader vende (`price`) y compra (`sell`), si hace algo con este objeto. */
+  merchant?: {
+    price?: number
+    /** Cada compra multiplica el precio por (1 + rise). */
+    rise?: number
+    sell?: { amount: number; coins: number }
+  }
   /** No se puede perder (piezas del avión, trofeos…). */
   key?: boolean
 }
 
 /** El catálogo. El orden es el de la lista de nombres; no lo usa la lógica. */
 export const ITEMS = {
-  wood: { name: 'Madera', ground: 300 },
-  stone: { name: 'Piedra', ground: 300 },
+  wood: { name: 'Madera', ground: 300, merchant: { sell: { amount: 10, coins: 1 } } },
+  stone: { name: 'Piedra', ground: 300, merchant: { sell: { amount: 10, coins: 1 } } },
   berry: { name: 'Bayas', ground: 180, consumable: { time: 0.6, food: 15 } },
   wood_axe: { name: 'Hacha de madera', ground: 600, tool: { family: 'axe', tier: 1, damage: 3, attack: 30 } },
   wood_pickaxe: { name: 'Pico de madera', ground: 600, tool: { family: 'pickaxe', tier: 1, damage: 3, attack: 30 } },
   stone_axe: { name: 'Hacha de piedra', ground: 600, tool: { family: 'axe', tier: 2, damage: 6, attack: 42 } },
   stone_pickaxe: { name: 'Pico de piedra', ground: 600, tool: { family: 'pickaxe', tier: 2, damage: 6, attack: 42 } },
-  raw_meat: { name: 'Carne cruda', ground: 180, consumable: { time: 0.9, food: 8 } },
+  raw_meat: { name: 'Carne cruda', ground: 180, consumable: { time: 0.9, food: 8 }, merchant: { sell: { amount: 3, coins: 1 } } },
   campfire: { name: 'Fogata', ground: 600 },
   workbench: { name: 'Mesa de trabajo', ground: 600 },
   birch_wood: { name: 'Madera de abedul', ground: 300 },
   iron_ore: { name: 'Mineral de hierro', ground: 300 },
-  iron_bar: { name: 'Lingote de hierro', ground: 300 },
+  iron_bar: { name: 'Lingote de hierro', ground: 300, merchant: { sell: { amount: 1, coins: 1 } } },
   iron_axe: { name: 'Hacha de hierro', ground: 600, tool: { family: 'axe', tier: 3, damage: 9, attack: 60 } },
   iron_pickaxe: { name: 'Pico de hierro', ground: 600, tool: { family: 'pickaxe', tier: 3, damage: 9, attack: 60 } },
   furnace: { name: 'Horno', ground: 600 },
   anvil: { name: 'Yunque', ground: 600 },
   dark_wood: { name: 'Madera oscura', ground: 300 },
   mithril_ore: { name: 'Mineral de mithril', ground: 300 },
-  mithril_bar: { name: 'Lingote de mithril', ground: 300 },
+  mithril_bar: { name: 'Lingote de mithril', ground: 300, merchant: { sell: { amount: 1, coins: 3 } } },
   mithril_axe: { name: 'Hacha de mithril', ground: 600, tool: { family: 'axe', tier: 4, damage: 18, attack: 90 } },
   mithril_pickaxe: { name: 'Pico de mithril', ground: 600, tool: { family: 'pickaxe', tier: 4, damage: 18, attack: 90 } },
   cooked_meat: { name: 'Carne asada', ground: 180, consumable: { time: 0.9, food: 45, heal: 15 } },
@@ -75,12 +82,12 @@ export const ITEMS = {
   crystal_shield: { name: 'Escudo de cristal', ground: 600, equip: { slot: 'shield', reduce: 0.9 } },
   dry_wood: { name: 'Madera seca', ground: 300 },
   mint: { name: 'Menta silvestre', ground: 180, consumable: { time: 0.6, food: 0, stamina: STAMINA_MAX, breath: 20 } },
-  healing_potion: { name: 'Poción de curación', ground: 600, consumable: { time: 1.1, food: 0, heal: 60 } },
-  speed_potion: { name: 'Poción de velocidad', ground: 600, consumable: { time: 1.1, food: 0, speed: { factor: 1.3, seconds: 60 } } },
-  stamina_potion: { name: 'Poción de aguante', ground: 600, consumable: { time: 1.1, food: 0, stamina: STAMINA_MAX, breath: 60 } },
-  stone_potion: { name: 'Poción de piedra', ground: 600, consumable: { time: 1.1, food: 0, guard: { factor: 0.7, seconds: 60 } } },
-  calm_incense: { name: 'Incienso de calma', ground: 600, consumable: { time: 1.2, food: 0, world: 'calm' } },
-  forget_amulet: { name: 'Amuleto del olvido', ground: 600, consumable: { time: 1, food: 0, world: 'forget' } },
+  healing_potion: { name: 'Poción de curación', ground: 600, consumable: { time: 1.1, food: 0, heal: 60 }, merchant: { price: 8 } },
+  speed_potion: { name: 'Poción de velocidad', ground: 600, consumable: { time: 1.1, food: 0, speed: { factor: 1.3, seconds: 60 } }, merchant: { price: 10 } },
+  stamina_potion: { name: 'Poción de aguante', ground: 600, consumable: { time: 1.1, food: 0, stamina: STAMINA_MAX, breath: 60 }, merchant: { price: 8 } },
+  stone_potion: { name: 'Poción de piedra', ground: 600, consumable: { time: 1.1, food: 0, guard: { factor: 0.7, seconds: 60 } }, merchant: { price: 12 } },
+  calm_incense: { name: 'Incienso de calma', ground: 600, consumable: { time: 1.2, food: 0, world: 'calm' }, merchant: { price: 25, rise: 0.5 } },
+  forget_amulet: { name: 'Amuleto del olvido', ground: 600, consumable: { time: 1, food: 0, world: 'forget' }, merchant: { price: 40, rise: 0.5 } },
 } as const satisfies Record<string, ItemDef>
 
 export type ItemId = keyof typeof ITEMS

@@ -1,4 +1,5 @@
-import type { Inventory, ItemId } from './inventory'
+import type { Inventory } from './inventory'
+import { ITEMS, type ItemDef, type ItemId } from './content/items'
 
 /**
  * El mercader: un puesto fijo en la isla, como el faro y el tótem. Vende pociones y lo que ayuda a remontar (el incienso
@@ -14,23 +15,18 @@ export interface Offer {
   rise?: number
 }
 
-export const OFFERS: readonly Offer[] = [
-  { item: 'healing_potion', price: 8 },
-  { item: 'speed_potion', price: 10 },
-  { item: 'stamina_potion', price: 8 },
-  { item: 'stone_potion', price: 12 },
-  { item: 'calm_incense', price: 25, rise: 0.5 },
-  { item: 'forget_amulet', price: 40, rise: 0.5 },
-]
+const items = Object.entries(ITEMS) as [ItemId, ItemDef][]
 
-/** Lo que compra: `amount` de ese objeto por `coins` monedas. Lo que no puede perderse (piezas del avión, trofeos…) no. */
-export const PURCHASES: Partial<Record<ItemId, { amount: number; coins: number }>> = {
-  wood: { amount: 10, coins: 1 },
-  stone: { amount: 10, coins: 1 },
-  raw_meat: { amount: 3, coins: 1 },
-  iron_bar: { amount: 1, coins: 1 },
-  mithril_bar: { amount: 1, coins: 3 },
-}
+/** Lo que vende: sale de la sección `merchant` de cada item, en el orden del catálogo. */
+export const OFFERS: readonly Offer[] = items.flatMap(([item, def]) => {
+  const merchant = def.merchant
+  return merchant?.price === undefined ? [] : [{ item, price: merchant.price, rise: merchant.rise }]
+})
+
+/** Lo que compra: `amount` de ese objeto por `coins` monedas. Lo que no puede perderse no lleva `merchant.sell`. */
+export const PURCHASES = Object.fromEntries(
+  items.flatMap(([item, def]) => (def.merchant?.sell ? [[item, def.merchant.sell]] : [])),
+) as Partial<Record<ItemId, { amount: number; coins: number }>>
 
 /** Lo que guarda el puesto: cuántas veces se ha comprado cada cosa que sube de precio (compartido en la sala). */
 export interface ShopState {
