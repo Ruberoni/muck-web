@@ -129,6 +129,12 @@ export class RemotePlayerView {
     for (const [id, model] of this.models) this.remove(id, model)
   }
 
+  /** Oculta o enseña el personaje de un jugador (en pantalla dividida, cada cámara no ve su propio cuerpo). */
+  setPlayerVisible(id: PlayerId, visible: boolean) {
+    const model = this.models.get(id)
+    if (model) model.object.visible = visible
+  }
+
   /** Pide su personaje si ha cambiado de skin. Hasta que llega, y si falla, sigue con lo que tenía. */
   private dress(id: PlayerId, model: Model, skin: number) {
     if (!this.load || model.skin === skin) return

@@ -53,6 +53,29 @@ En primera persona solo se ve el objeto de la casilla seleccionada, sin la mano 
 
 La espada deja una estela que sigue la punta de la hoja por el camino de cada golpe, del color de su material. Al pegar, en el punto exacto donde da, salta lo que toca (`AttackFxView.impact`, con `src/view/strikeImpact.ts`): astillas del color de cada madera y unas hojas que caen de la copa al talar; lascas y algo de polvo en la roca y el carbón; lascas y chispas naranjas en el hierro, azules en el mithril y cristales que brillan en la mena de cristal; hojas en los arbustos. A un enemigo el golpe es limpio: la espada deja solo un tajo corto y fino, el hacha y el pico un chispazo mínimo y la mano nada, sin escombros, polvo ni destellos grandes; el movimiento del cuerpo hace el resto. Sin la herramienta que pide solo hay un golpe seco. Todo con algo de azar para que no haya dos iguales, y se va en menos de un segundo y medio.
 
+## Pantalla dividida local
+
+Desde el menú, **Partida local** abre una partida de 2–4 jugadores en la misma pantalla y sin red. El jugador 1 usa teclado y ratón; los jugadores 2–4, mando. Cada uno tiene su cámara, su HUD y **su propio inventario** dentro de su vista: abrir el inventario de uno no pausa a los demás. El menú pide un mando por cada jugador extra y no deja empezar si faltan (se puede actualizar la lista tras conectarlos).
+
+| Mando | Acción |
+| --- | --- |
+| Stick izquierdo | moverse |
+| Stick derecho | mirar |
+| A | saltar; en el inventario, confirmar |
+| B | interactuar; en el inventario, cerrar |
+| X o RT | golpear |
+| Y | comer |
+| LT | correr |
+| LB/RB | cambiar de casilla |
+| Start | abrir o cerrar el inventario |
+| D-pad / stick | mover el foco del inventario (A activa) |
+
+- **2 jugadores**: calidad completa, con sombras y LOD normal.
+- **3 jugadores**: dos arriba y uno abajo centrado; las bandas laterales se rellenan con un blur de la propia vista de abajo, no con negro.
+- **4 jugadores**: cuadrantes. En 3–4 se activa el perfil de rendimiento: sin sombras, LOD y distancia de dibujado más cortos, sin decoración (césped, flores, setas), resolución interna 0.85–0.9 y un tope local de 8 mobs que no escala por jugador.
+
+El perfil de rendimiento es lo que permite acercarse a 30 fps en una iGPU. Medido en un Intel ADL GT2 a 1080p, 4 vistas de día dan ~31 ms de media y ~38 ms de p95, así que **4 jugadores en iGPU queda al límite**: para 30 fps estables de noche o en hardware más modesto, mejor 2–3 jugadores o una GPU dedicada. El jugador 1 captura el ratón con el primer clic; los mandos se leen por frame y se pueden conectar o desconectar en caliente (el slot se conserva y el HUD avisa).
+
 ## Crafteo
 
 Las recetas están en la pantalla de inventario (**C** la abre directamente en ellas), agrupadas por estación:
@@ -226,7 +249,9 @@ El panel enseña en todo momento la vida y el estado del jugador, la vida, dista
 
 ## Vistas divididas (solo desarrollo)
 
-El modo local de 2–4 jugadores todavía no existe, pero su reparto y su coste ya se pueden medir. Con `?split=2|3|4` el juego dibuja la escena en esas vistas (dos mitades, dos arriba y una abajo centrada, o cuadrantes) sobre una partida en solitario, con cámaras separadas para que el culling y el LOD se parezcan a los de jugadores repartidos. Solo entra en desarrollo: el import está bajo `import.meta.env.DEV` y no va al build.
+El modo local ya existe (ver [Pantalla dividida local](#pantalla-dividida-local)); este banco de pruebas sigue sirviendo para medir su reparto y su coste. Con `?split=2|3|4` el juego dibuja la escena en esas vistas (dos mitades, dos arriba y una abajo centrada, o cuadrantes) sobre una partida en solitario, con cámaras separadas para que el culling y el LOD se parezcan a los de jugadores repartidos. Solo entra en desarrollo: el import está bajo `import.meta.env.DEV` y no va al build.
+
+- `?local=2|3|4` — arranca una partida local real con ese número de jugadores (solo desarrollo). `?pads=1` instala tres mandos falsos para probar el input y el inventario sin hardware; `?localbench=1` mide el modo local con `renderCost` y lo deja en la consola.
 
 - `?split=4` — 2, 3 o 4 vistas. `?labels=0` oculta los rótulos del reparto y `?play=0` lo deja en el menú en vez de arrancar una partida para mirarlo.
 - `?spread=30` — metros entre las cámaras de prueba (30 por defecto; `0` las deja en el mismo punto con miradas distintas).

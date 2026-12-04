@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { GameAudio, listenerFor, type EnemySoundInfo } from '../audio/gameAudio'
 import { Sound } from '../audio/sound'
 import { createScene, updateSky, type Sky } from '../scene'
-import { PropView } from '../view/PropView'
+import { PropView, CULL_DISTANCE, LOD_DISTANCE } from '../view/PropView'
 import { EnemyView } from '../view/EnemyView'
 import { EnemyModels } from '../view/enemyModels'
 import { loadWeapons } from '../view/weapons'
@@ -31,6 +31,7 @@ import { BossWatch } from '../ui/bossWatch'
 import { compassName } from '../ui/minimap'
 import { usableNear } from '../sim/builds'
 import { maxHealthOf } from '../sim/boosts'
+import { armorCode } from '../sim/equipment'
 import { boardingBanner, clockTexts, lightText, planeText, threatText } from '../ui/clockText'
 import { stationPrompt, usePrompt } from '../ui/usePrompt'
 import { resultLines } from '../ui/results'
@@ -62,8 +63,10 @@ import { acceptsKeys, afterLockChange, escapeResumes, inGame, POINTER_LOCK_COOLD
 import { loadSettings, saveSettings, SETTING_RANGES, type Settings } from './settings'
 import { interpolate, NO_INPUT, rotatePlayer, type PlayerInput } from '../sim/player'
 import { splitRects } from './splitLayout'
+import { LocalPlayerView } from './localPlayer'
+import { GAMEPAD_BINDINGS, PAD } from './gamepad'
 import type { PlayerSlot, Simulation } from '../sim/Simulation'
-import { LocalSession, type Session } from '../net/session'
+import { LocalMultiSession, LocalSession, type MoveInput, type Session } from '../net/session'
 import type { NetSession } from '../net/netSession'
 import type { Notice, RemotePlayer } from '../net/client'
 import type { MatchInfo } from '../net/protocol'
@@ -206,6 +209,20 @@ export class Game {
   /** Un solo pase de sombras por frame (lo que se recomienda); con `false`, uno por vista (el caso malo). */
   splitShadowOnce = true
   private splitCameras: THREE.PerspectiveCamera[] = []
+  /** Jugadores locales extra (P2–P4) de la pantalla dividida; vacío en solo y en red. */
+  private localViews: LocalPlayerView[] = []
+  private readonly container: HTMLElement
+  /** Rectángulos del reparto local, para depuración y para el HUD. */
+  private localRects: { x: number; y: number; w: number; h: number }[] = []
+  /** Fondo borroso de las bandas de 3 jugadores. */
+  private blurA: THREE.WebGLRenderTarget | null = null
+  private blurB: THREE.WebGLRenderTarget | null = null
+  private blurScene: THREE.Scene | null = null
+  private blurCamera: THREE.OrthographicCamera | null = null
+  private blurMaterial: THREE.ShaderMaterial | null = null
+  private blurQuad: THREE.Mesh | null = null
+  private blurSize = { w: 0, h: 0 }
+  private wideCamera = new THREE.PerspectiveCamera()
 
   private sky: Sky
   private water: THREE.Mesh
@@ -266,6 +283,7 @@ export class Game {
   private matchPhase: MatchInfo['phase'] | null = null
 
   constructor(container: HTMLElement) {
+    this.container = container
     // El MSAA es un atributo del contexto WebGL y no se puede cambiar con él ya creado: por eso el ajuste del
     // panel se guarda y se aplica al recargar la página, no al momento.
     this.renderer = new THREE.WebGLRenderer({ antialias: devAntialias(this.settings.antialias) })
@@ -396,6 +414,7 @@ export class Game {
       this.camera.updateProjectionMatrix()
       this.handheld.setAspect(this.camera.aspect)
       this.renderer.setSize(window.innerWidth, window.innerHeight)
+      if (this.localViews.length) this.layoutLocalViews()
     })
 
     this.renderer.setAnimationLoop((time) => this.frame(time))
@@ -420,6 +439,7 @@ export class Game {
   setSession(session: Session) {
     if (session === this.session) return
     this.net?.close()
+    this.disposeLocalViews()
     this.session = session
     this.bindInventory()
     this.propView = this.buildPropView(this.propView)
@@ -510,10 +530,103 @@ export class Game {
 
   /** Partida nueva en solitario, con su dificultad, y a jugar. */
   async playSolo(difficulty: Difficulty) {
-    const session = this.session as LocalSession
+    // Si se viene de una partida local (o de una sala), la sesión actual no es un LocalSession de un jugador.
+    let session: LocalSession
+    if (this.session instanceof LocalSession) session = this.session
+    else {
+      session = new LocalSession()
+      this.setSession(session)
+    }
     session.start({ players: 1, difficulty })
     this.afterReset()
     await this.play()
+  }
+
+  /**
+   * Empieza una partida local de `count` jugadores en pantalla dividida: el 0 con teclado y ratón, los demás con
+   * mando. El reparto y la cámara de cada uno se montan aquí; la simulación es una sola.
+   */
+  startLocal(count: number, names: readonly string[] = []) {
+    const session = new LocalMultiSession(count)
+    session.start({ players: count, difficulty: 'normal' })
+    this.setSession(session)
+    const clean = (index: number) => names[index]?.trim() || `Jugador ${index + 1}`
+    this.hud.setName(clean(0))
+    // Los mandos conectados, por índice real: si están en 2 y 3, P2 usa el 2 y P3 el 3.
+    const padIndices = Array.from(navigator.getGamepads?.() ?? []).flatMap((pad, index) => (pad?.connected ? [index] : []))
+    this.localViews = session.slots
+      .slice(1)
+      .map((slot, index) => new LocalPlayerView(slot, this.container, padIndices[index] ?? -1, this.settings.fov, clean(index + 1)))
+    this.snapPlayer = true
+    this.acc = 0
+    // 3–4 vistas van con calidad de rendimiento: sin sombras y con el LOD de props más cerca. 2 mantiene todo.
+    const low = count >= 3
+    this.renderer.shadowMap.enabled = !low
+    this.enemyView.setShadowsEnabled(!low)
+    this.propView.lodDistance = low ? 25 : LOD_DISTANCE
+    this.propView.cullDistance = low ? 200 : CULL_DISTANCE
+    if (this.decor) this.decor.group.visible = !low
+    // 4 vistas a 1080p nativo no caben en una iGPU: se baja un poco la resolución interna (el HUD sigue nítido).
+    const scale = count >= 4 ? 0.85 : count === 3 ? 0.9 : 1
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * scale)
+    this.setState('playing')
+    this.layoutLocalViews()
+    this.menu.overlay = null
+    this.menu.refresh()
+  }
+
+  /** Estado del modo local, para el arranque de desarrollo y las pruebas (no lo usa el juego). */
+  localDebug() {
+    return {
+      players: 1 + this.localViews.length,
+      state: this.state,
+      rects: this.localRects,
+      views: this.localViews.map((view) => ({
+        id: view.slot.id,
+        state: view.state,
+        alive: view.slot.alive,
+        connected: view.input.connected,
+        look: { ...view.look },
+        pos: { ...view.renderPos },
+      })),
+    }
+  }
+
+  /** Quita las vistas extra y devuelve el HUD principal a pantalla completa. */
+  private disposeLocalViews() {
+    if (!this.localViews.length) return
+    for (const view of this.localViews) view.dispose()
+    this.localViews = []
+    this.localRects = []
+    this.hud.setViewport(null)
+    this.hud.setName(null)
+    this.renderer.shadowMap.enabled = true
+    this.enemyView.setShadowsEnabled(true)
+    this.propView.lodDistance = LOD_DISTANCE
+    this.propView.cullDistance = CULL_DISTANCE
+    if (this.decor) this.decor.group.visible = true
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.disposeBlur()
+    this.camera.aspect = window.innerWidth / window.innerHeight
+    this.camera.updateProjectionMatrix()
+    this.handheld.setAspect(this.camera.aspect)
+  }
+
+  /** Reparte la pantalla entre el jugador principal y los extra, y ajusta cámaras y HUDs. */
+  private layoutLocalViews() {
+    const total = 1 + this.localViews.length
+    if (total < 2) {
+      this.hud.setViewport(null)
+      return
+    }
+    const rects = splitRects(total, window.innerWidth, window.innerHeight)
+    this.localRects = rects
+    const first = rects[0]!
+    this.hud.setViewport(first)
+    this.camera.aspect = first.w / first.h
+    this.camera.updateProjectionMatrix()
+    this.handheld.setAspect(this.camera.aspect)
+    this.localViews.forEach((view, i) => view.setViewport(rects[i + 1]!))
   }
 
   /** La isla acaba de volver a empezar: la vista la sigue. */
@@ -663,6 +776,8 @@ export class Game {
     const { dx, dy } = this.input.consumeMouse()
     const sensitivity = MOUSE_SENSITIVITY * this.settings.sensitivity
     if (rotatesCamera(this.state, this.inventoryLook)) rotatePlayer(this.look, -dx * sensitivity, -dy * sensitivity)
+    // Los mandos se leen una vez por frame: la mirada va a la frecuencia del monitor y los botones al paso fijo.
+    for (const view of this.localViews) view.pollInput(dt)
 
     const { net } = this
     if (net) {
@@ -743,59 +858,176 @@ export class Game {
 
   /** Un paso fijo: manda el movimiento y las acciones a la sesión y presenta lo que ha pasado. */
   private step() {
+    if (this.localViews.length) return this.stepLocal()
     if (this.state === 'spectating') return this.spectatorStep()
-    const { yaw, pitch } = this.look
-    const { inventory, player } = this.slot
-    // Solo se mandan los `craft` que la predicción da por buenos, con la posición con la que se aplicarán y las
-    // estaciones a algo menos de alcance que en la simulación.
-    const sendable = (actions: readonly ActionData[]) => sendableActions(actions, inventory, this.craftWorld, player.pos)
-    let events: readonly SimEvent[]
-    if (this.state === 'inventory') {
-      // Se anda y se salta con WASD y Espacio, pero no se corre (Mayúsculas + clic es de la pantalla), ni se golpea ni
-      // se usa; las acciones, solo las que manda la pantalla (o `__debug`).
-      const input = this.inputOverride ? { ...NO_INPUT, ...this.inputOverride } : { ...this.input.state(), sprint: false, block: false }
-      events = this.session.step({ buttons: inputButtons(input, false, false), yaw, pitch }, sendable(this.queued.splice(0)))
-    } else {
-      const input = this.inputOverride ? { ...NO_INPUT, ...this.inputOverride } : this.input.state()
-      const bindings = this.settings.bindings
-      const shield = inventory.equipped.shield !== null
-      const food = holdsFood(inventory.selectedItem)
-      const presses = this.input.takePresses()
-      const pressed = anyOf(presses, bindings.use)
-      const held = this.useOverride ?? this.input.isBindingDown(bindings.use)
-      // Prioridad del clic derecho: recoger la planta apuntada, abrir la estación apuntada y, si no, usar/bloquear/comer.
-      const harvest = harvestable(this.slot.target)
-      const station = aimedStation(this.sim.structures.list, player.pos, yaw, CLIENT_STATION_RANGE)
-      const openedStation = pressed && !harvest ? this.openStation(station) : false
-      const usable = usableNear(this.sim.structures.list, player.pos) !== null
-      const right = interactActions({ held, pressed, harvest, usable, station: station !== null, openedStation, shield, food })
-      // Con el escudo arriba se bloquea; el clic derecho ya no come por su cuenta.
-      input.block = right.block
-      const { actions, inventory: openInventory } = stepActions(this.queued.splice(0), {
-        presses,
-        wheel: this.input.takeWheel(),
-        selected: inventory.selected,
-        slots: inventory.slots,
-        clickSwings: this.attackOverride === null,
-        bindings,
-      })
-      if (right.eat && !actions.some((action) => action.kind === 'eat')) actions.push({ kind: 'eat' })
-      // El chat no se abre a la vez que el inventario.
-      if (!openInventory && !openedStation) this.chatKey(presses)
-      const attack = this.attackOverride ?? this.input.attackHeld
-      events = this.session.step({ buttons: inputButtons(input, attack, right.use), yaw, pitch }, sendable(actions))
-      if (openInventory && !openedStation) {
-        // Tab y C abren el inventario sin estación: solo se ven las recetas que no piden ninguna.
-        this.openStationId = null
-        this.openInventory(openInventory)
-      }
-    }
+    const command = this.primaryCommand()
     this.snapPlayer = false
     const { sim, slot } = this
     // Una vez por tick real (en red, por tick predicho; nunca al re-simular).
     this.audio.step(STEP, slot.player, sim.enemies.list)
     this.audio.enemySteps(sim.enemies.list, this.listener(), this.mobSwimming)
+    this.present(this.session.step(command.move, command.actions))
+  }
+
+  /**
+   * El comando del jugador principal para este tick. Es el mismo en solo, en red y en local: solo cambia lo que
+   * hace la sesión con él. Separado de `step` para que el modo local pueda mandar los cuatro comandos en el mismo tick.
+   */
+  private primaryCommand(): { move: MoveInput; actions: ActionData[] } {
+    if (this.state === 'spectating' || this.state === 'dead') {
+      return { move: { buttons: 0, yaw: this.look.yaw, pitch: this.look.pitch }, actions: [] }
+    }
+    const { yaw, pitch } = this.look
+    const { inventory, player } = this.slot
+    // Solo se mandan los `craft` que la predicción da por buenos, con la posición con la que se aplicarán y las
+    // estaciones a algo menos de alcance que en la simulación.
+    const sendable = (actions: readonly ActionData[]) => sendableActions(actions, inventory, this.craftWorld, player.pos)
+    if (this.state === 'inventory') {
+      // Se anda y se salta con WASD y Espacio, pero no se corre (Mayúsculas + clic es de la pantalla), ni se golpea ni
+      // se usa; las acciones, solo las que manda la pantalla (o `__debug`).
+      const input = this.inputOverride ? { ...NO_INPUT, ...this.inputOverride } : { ...this.input.state(), sprint: false, block: false }
+      return { move: { buttons: inputButtons(input, false, false), yaw, pitch }, actions: sendable(this.queued.splice(0)) }
+    }
+    const input = this.inputOverride ? { ...NO_INPUT, ...this.inputOverride } : this.input.state()
+    const bindings = this.settings.bindings
+    const shield = inventory.equipped.shield !== null
+    const food = holdsFood(inventory.selectedItem)
+    const presses = this.input.takePresses()
+    const pressed = anyOf(presses, bindings.use)
+    const held = this.useOverride ?? this.input.isBindingDown(bindings.use)
+    // Prioridad del clic derecho: recoger la planta apuntada, abrir la estación apuntada y, si no, usar/bloquear/comer.
+    const harvest = harvestable(this.slot.target)
+    const station = aimedStation(this.sim.structures.list, player.pos, yaw, CLIENT_STATION_RANGE)
+    const openedStation = pressed && !harvest ? this.openStation(station) : false
+    const usable = usableNear(this.sim.structures.list, player.pos) !== null
+    const right = interactActions({ held, pressed, harvest, usable, station: station !== null, openedStation, shield, food })
+    // Con el escudo arriba se bloquea; el clic derecho ya no come por su cuenta.
+    input.block = right.block
+    const { actions, inventory: openInventory } = stepActions(this.queued.splice(0), {
+      presses,
+      wheel: this.input.takeWheel(),
+      selected: inventory.selected,
+      slots: inventory.slots,
+      clickSwings: this.attackOverride === null,
+      bindings,
+    })
+    if (right.eat && !actions.some((action) => action.kind === 'eat')) actions.push({ kind: 'eat' })
+    // El chat no se abre a la vez que el inventario.
+    if (!openInventory && !openedStation) this.chatKey(presses)
+    const attack = this.attackOverride ?? this.input.attackHeld
+    if (openInventory && !openedStation) {
+      // Tab y C abren el inventario sin estación: solo se ven las recetas que no piden ninguna.
+      this.openStationId = null
+      this.openInventory(openInventory)
+    }
+    return { move: { buttons: inputButtons(input, attack, right.use), yaw, pitch }, actions: sendable(actions) }
+  }
+
+  /** Un tick con los comandos de todos los jugadores locales. */
+  private stepLocal() {
+    const session = this.session as LocalMultiSession
+    const commands = new Map<number, { move: MoveInput; actions: readonly ActionData[] }>()
+    commands.set(this.slot.id, this.primaryCommand())
+    for (const view of this.localViews) {
+      if (!view.slot.alive || view.state === 'dead') {
+        commands.set(view.slot.id, { move: { buttons: 0, yaw: view.look.yaw, pitch: view.look.pitch }, actions: [] })
+        continue
+      }
+      commands.set(view.slot.id, this.extraCommand(view))
+    }
+    const events = session.stepAll(commands)
+    this.snapPlayer = false
+    for (const view of this.localViews) view.snap = false
+    const { sim, slot } = this
+    this.audio.step(STEP, slot.player, sim.enemies.list)
+    this.audio.enemySteps(sim.enemies.list, this.listener(), this.mobSwimming)
     this.present(events)
+    this.presentLocal(events)
+  }
+
+  /** El comando de un jugador con mando: movimiento, mirada y sus acciones, con su inventario. */
+  private extraCommand(view: LocalPlayerView): { move: MoveInput; actions: ActionData[] } {
+    const { inventory, player, target } = view.slot
+    const { yaw, pitch } = view.look
+    const sendable = (actions: readonly ActionData[]) => sendableActions(actions, inventory, this.craftWorld, player.pos)
+    const presses = view.input.takePresses()
+    const wheel = view.input.takeWheel()
+    if (view.state === 'inventory') {
+      if (anyOf(presses, GAMEPAD_BINDINGS.inventory) || presses.has(PAD.use)) view.closeInventory()
+      if (presses.has(PAD.dpadDown) || presses.has(PAD.dpadRight) || wheel > 0) view.hud.inventory.focusStep(1)
+      if (presses.has(PAD.dpadUp) || presses.has(PAD.dpadLeft) || wheel < 0) view.hud.inventory.focusStep(-1)
+      if (presses.has(PAD.jump)) view.hud.inventory.activateFocused()
+      return { move: { buttons: 0, yaw, pitch }, actions: sendable(view.queued.splice(0)) }
+    }
+    if (anyOf(presses, GAMEPAD_BINDINGS.inventory)) {
+      view.openInventory()
+      return { move: { buttons: 0, yaw, pitch }, actions: [] }
+    }
+    const bindings = GAMEPAD_BINDINGS
+    const input = view.input.state()
+    const pressed = anyOf(presses, bindings.use)
+    const held = view.input.useHeld
+    const harvest = harvestable(target)
+    const station = aimedStation(this.sim.structures.list, player.pos, yaw, CLIENT_STATION_RANGE)
+    let openedStation = false
+    if (pressed && !harvest && station) {
+      view.openStationId = station.id
+      view.openInventory()
+      openedStation = true
+    }
+    const usable = usableNear(this.sim.structures.list, player.pos) !== null
+    const shield = inventory.equipped.shield !== null
+    const food = holdsFood(inventory.selectedItem)
+    const right = interactActions({ held, pressed, harvest, usable, station: station !== null, openedStation, shield, food })
+    input.block = right.block
+    const { actions, inventory: openInventory } = stepActions(view.queued.splice(0), {
+      presses,
+      wheel,
+      selected: inventory.selected,
+      slots: inventory.slots,
+      clickSwings: true,
+      bindings,
+    })
+    if (right.eat && !actions.some((action) => action.kind === 'eat')) actions.push({ kind: 'eat' })
+    if (openInventory && !openedStation) {
+      view.openStationId = null
+      view.openInventory()
+    }
+    return { move: { buttons: inputButtons(input, view.input.attackHeld, right.use), yaw, pitch }, actions: sendable(actions) }
+  }
+
+  /** Los eventos personales de los jugadores extra (daño, golpe, comer) van a su HUD y su mano. */
+  private presentLocal(events: readonly SimEvent[]) {
+    for (const view of this.localViews) {
+      for (const event of events) {
+        if (!('id' in event) || event.id !== view.slot.id) continue
+        switch (event.type) {
+          case 'playerHurt':
+            if (!event.burning) view.hud.flashHurt()
+            break
+          case 'playerSwing':
+            view.handheld.play('swing')
+            break
+          case 'playerPlaced':
+          case 'playerDropped':
+            view.handheld.play('place', event.item)
+            break
+          case 'playerEating':
+            view.handheld.play('eat', event.item, event.seconds)
+            break
+          case 'playerEatCancelled':
+            view.handheld.stop('eat')
+            break
+          case 'playerRespawn':
+            view.snap = true
+            view.state = 'playing'
+            break
+          case 'playerDied':
+            view.state = 'dead'
+            break
+        }
+      }
+    }
   }
 
   /** Muerto en una sala: quieto y sin acciones (el `Move` sirve de keepalive); la tecla del inventario cambia a quién se mira. */
@@ -1309,6 +1541,10 @@ export class Game {
       old.dispose()
     }
     this.scene.add(view.group)
+    if (this.localViews.length >= 2) {
+      view.lodDistance = 25
+      view.cullDistance = 200
+    }
     if (this.nature) {
       view.useModels(this.nature)
       // Lo que ya se había roto sigue roto.
@@ -1318,6 +1554,8 @@ export class Game {
         this.decor.dispose()
       }
       this.decor = new DecorView(this.nature, this.sim.world.placements, this.sim.island)
+      // En 3–4 vistas la decoración (césped, flores, setas) se apaga: es lo que más rellena y menos se nota en una vista pequeña.
+      this.decor.group.visible = this.localViews.length < 2
       this.scene.add(this.decor.group)
     }
     return view
@@ -1401,7 +1639,7 @@ export class Game {
     }
     this.showDaze(staged ? 0 : daze.amount)
     this.showBurn(staged || !slot.alive ? 0 : p.burnLeft, time)
-    this.enemyView.update(dt, enemies.list, alpha, this.renderPos)
+    this.enemyView.update(dt, enemies.list, alpha, this.localViews.length ? this.localViewPoints() : this.renderPos)
     // El enemigo que muera del próximo golpe ya no estará en la lista: su sitio, para lo que salta del golpe.
     this.enemiesSeen.clear()
     for (const e of enemies.list) this.enemiesSeen.set(e.id, { type: e.type, look: e.look, x: e.pos.x, z: e.pos.z })
@@ -1416,9 +1654,20 @@ export class Game {
     this.meteorView.update(dt, sim.worldEvents.meteor, net ? net.client.renderTick() : sim.tick)
     this.fishView.update(dt, sim.fishes.list, (id) => (id === slot.id ? this.renderPos : (net?.client.shownPlayers.find((p) => p.id === id)?.pose ?? null)))
     this.propView.update(dt)
-    this.propView.updateLod(this.splitPreview && this.splitPreview > 1 ? this.splitOrigins(this.splitPreview) : this.camera.position)
-    this.decor?.update(this.camera.position, time / 1000)
-    this.remotePlayers.update(dt, net ? net.client.shownPlayers : [], (id) => net?.client.skins.get(id) ?? autoSkin(id))
+    this.propView.updateLod(
+      this.localViews.length
+        ? this.localViewPoints()
+        : this.splitPreview && this.splitPreview > 1
+          ? this.splitOrigins(this.splitPreview)
+          : this.camera.position,
+    )
+    if (this.decor?.group.visible) this.decor.update(this.camera.position, time / 1000)
+    this.remotePlayers.update(
+      dt,
+      net ? net.client.shownPlayers : this.localViews.length ? this.localShownPlayers() : [],
+      (id) => (id === this.slot.id ? this.ownSkin() : net?.client.skins.get(id) ?? autoSkin(id)),
+    )
+    this.updateLocalViews(dt, alpha)
 
     this.water.position.y = WATER_LEVEL + Math.sin(time * 0.0008) * 0.08
 
@@ -1496,7 +1745,9 @@ export class Game {
       // En la Noche Eterna solo se ve lo que hay delante.
       enemies: sim.clock.eternal ? [] : enemies.list,
       meteor: sim.worldEvents.meteor,
-      players: net?.client.shownPlayers.map(({ id, pose, data }) => ({ x: pose.x, z: pose.z, yaw: pose.yaw, color: playerCss(id), alive: data.alive })),
+      players: this.localViews.length
+        ? sim.inWorld().map(({ id, player: other, alive }) => ({ x: other.pos.x, z: other.pos.z, yaw: other.yaw, color: playerCss(id), alive }))
+        : net?.client.shownPlayers.map(({ id, pose, data }) => ({ x: pose.x, z: pose.z, yaw: pose.yaw, color: playerCss(id), alive: data.alive })),
     })
     if (net) this.renderNet(net)
     this.updateAmbient(dt)
@@ -1504,6 +1755,10 @@ export class Game {
     this.handheld.setItem(slot.inventory.selectedItem)
     this.handheld.setShield(slot.inventory.equipped.shield, p.blocking)
     this.handheld.update(dt, Math.hypot(p.vel.x, p.vel.z), p.grounded, this.sky, this.look)
+    if (this.localViews.length) {
+      this.renderLocalViews()
+      return
+    }
     // Prototipo de pantalla dividida (solo desarrollo): mide el coste real de 2–4 vistas con el mundo ya montado.
     if (this.splitPreview && this.splitPreview > 1) {
       this.renderSplit(this.splitPreview)
@@ -1515,6 +1770,202 @@ export class Game {
     this.renderer.render(this.scene, this.camera)
     // La mano no se dibuja muerto, bajo la pantalla de inventario ni en el menú (la cámara no es la del jugador).
     if (this.state !== 'dead' && this.state !== 'spectating' && this.state !== 'inventory' && this.state !== 'menu') this.handheld.render(this.renderer)
+  }
+
+  /** Los jugadores de la partida local como los vería la vista de red, para dibujar sus personajes. */
+  private localShownPlayers(): Shown<RemotePlayer>[] {
+    return this.sim.inWorld().map((slot) => ({
+      id: slot.id,
+      pose: { x: slot.player.pos.x, y: slot.player.pos.y, z: slot.player.pos.z, yaw: slot.player.yaw, pitch: slot.player.pitch },
+      data: {
+        item: slot.inventory.selectedItem,
+        shield: slot.inventory.equipped.shield,
+        blocking: slot.player.blocking,
+        armor: armorCode(slot.inventory.equipped),
+        health: slot.player.health,
+        alive: slot.alive,
+        connection: slot.connection,
+        ping: 0,
+      },
+    }))
+  }
+
+  /** Los puntos de los jugadores locales, para el LOD y las sombras de los enemigos. */
+  private localViewPoints(): { x: number; z: number }[] {    return [{ x: this.renderPos.x, z: this.renderPos.z }, ...this.localViews.map((view) => ({ x: view.renderPos.x, z: view.renderPos.z }))]
+  }
+
+  /** Posición, HUD, inventario y mano de cada jugador extra. Se hace una vez por frame, no por vista. */
+  private updateLocalViews(dt: number, alpha: number) {
+    if (!this.localViews.length) return
+    for (const view of this.localViews) {
+      view.interpolate(alpha)
+      view.placeCamera()
+      view.updateHud(this.sim, 'B')
+      if (!view.slot.alive) view.state = 'dead'
+      else if (view.state === 'dead') {
+        view.state = 'playing'
+        view.snap = true
+      }
+      if (!view.input.connected) view.hud.setPrompt('Mando desconectado — pulsa un botón')
+      if (view.state === 'inventory') {
+        const p = view.slot.player
+        const station = view.openStationId === null ? undefined : this.sim.structures.byId(view.openStationId)
+        const near = station && Math.hypot(station.x - p.pos.x, station.z - p.pos.z) - station.radius <= CLIENT_STATION_RANGE ? station : null
+        if (!near) view.openStationId = null
+        view.hud.inventory.updateRecipes(this.craftWorld, p.pos, near?.kind ?? null)
+        view.hud.inventory.setStation(near, this.sim.threat.canForget, p.boosts, this.sim.rules)
+      }
+      view.updateHandheld(dt, this.sky)
+    }
+  }
+
+  /** Dibuja una vista por jugador en su rectángulo, compartiendo escena y un solo pase de sombras. */
+  private renderLocalViews() {
+    const { renderer } = this
+    const size = renderer.getSize(new THREE.Vector2())
+    const rects = splitRects(1 + this.localViews.length, size.x, size.y)
+    const cameras = [this.camera, ...this.localViews.map((view) => view.camera)]
+    const hands = [this.handheld, ...this.localViews.map((view) => view.handheld)]
+    const own = [this.slot.id, ...this.localViews.map((view) => view.slot.id)]
+    const shadowAutoUpdate = renderer.shadowMap.autoUpdate
+    renderer.shadowMap.autoUpdate = false
+    renderer.shadowMap.needsUpdate = true
+    // Las bandas que deja el reparto de 3 no las cubre ninguna vista: se limpian una vez.
+    renderer.setScissorTest(false)
+    renderer.setScissor(0, 0, size.x, size.y)
+    renderer.clear()
+    renderer.setScissorTest(true)
+    // Con 3 jugadores, las bandas laterales llevan el fondo borroso de la vista de abajo.
+    if (this.localViews.length === 2) this.renderThreeBackdrop(size.x, size.y)
+    for (let i = 0; i < rects.length; i++) {
+      const rect = rects[i]!
+      const y = size.y - rect.y - rect.h
+      renderer.setViewport(rect.x, y, rect.w, rect.h)
+      renderer.setScissor(rect.x, y, rect.w, rect.h)
+      renderer.clear()
+      // Cada cámara no ve su propio cuerpo, pero sí el de los demás.
+      const hidden = own[i]
+      if (hidden !== undefined) this.remotePlayers.setPlayerVisible(hidden, false)
+      renderer.render(this.sky.view.scene, cameras[i]!)
+      renderer.render(this.scene, cameras[i]!)
+      if (hidden !== undefined) this.remotePlayers.setPlayerVisible(hidden, true)
+      const view = this.localViews[i - 1]
+      const hand =
+        i === 0
+          ? this.state !== 'dead' && this.state !== 'spectating' && this.state !== 'inventory' && this.state !== 'menu'
+          : view !== undefined && view.state === 'playing' && view.slot.alive
+      if (hand) hands[i]!.render(renderer)
+    }
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, size.x, size.y)
+    renderer.setScissor(0, 0, size.x, size.y)
+    renderer.shadowMap.autoUpdate = shadowAutoUpdate
+  }
+
+  /** Prepara (o rehace) los render targets y el quad del blur de 3 jugadores. */
+  private ensureBlur(width: number, height: number) {
+    if (this.blurA && this.blurSize.w === width && this.blurSize.h === height) return
+    this.disposeBlur()
+    this.blurSize = { w: width, h: height }
+    const linear = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }
+    this.blurA = new THREE.WebGLRenderTarget(width, height, { ...linear, depthBuffer: true })
+    this.blurB = new THREE.WebGLRenderTarget(width, height, { ...linear, depthBuffer: false })
+    this.blurA.texture.generateMipmaps = false
+    this.blurB.texture.generateMipmaps = false
+    this.blurMaterial = new THREE.ShaderMaterial({
+      uniforms: { tDiffuse: { value: null }, direction: { value: new THREE.Vector2() } },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D tDiffuse;
+        uniform vec2 direction;
+        varying vec2 vUv;
+        void main() {
+          vec4 sum = texture2D(tDiffuse, vUv) * 0.2270270270;
+          sum += (texture2D(tDiffuse, vUv + direction * 1.3846153846) + texture2D(tDiffuse, vUv - direction * 1.3846153846)) * 0.3162162162;
+          sum += (texture2D(tDiffuse, vUv + direction * 3.2307692308) + texture2D(tDiffuse, vUv - direction * 3.2307692308)) * 0.0702702703;
+          gl_FragColor = sum;
+          #include <colorspace_fragment>
+        }
+      `,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    })
+    this.blurScene = new THREE.Scene()
+    this.blurCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+    this.blurQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.blurMaterial)
+    this.blurQuad.frustumCulled = false
+    this.blurScene.add(this.blurQuad)
+    this.wideCamera = new THREE.PerspectiveCamera(this.camera.fov, 1, this.camera.near, this.camera.far)
+  }
+
+  private blurPass(source: THREE.WebGLRenderTarget, target: THREE.WebGLRenderTarget, dx: number, dy: number, width: number, height: number) {
+    const { renderer } = this
+    renderer.setRenderTarget(target)
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, width, height)
+    renderer.clear()
+    this.blurMaterial!.uniforms.tDiffuse.value = source.texture
+    this.blurMaterial!.uniforms.direction.value.set(dx, dy)
+    renderer.render(this.blurScene!, this.blurCamera!)
+  }
+
+  /**
+   * 3 jugadores: la vista de P3 va abajo centrada y deja dos bandas. Se renderiza una versión ancha de esa misma
+   * cámara a 1/8, se difumina en dos pasadas y se pinta en toda la fila inferior; la vista nítida de P3 tapa el centro
+   * y las bandas quedan con el fondo borroso, no en negro.
+   */
+  private renderThreeBackdrop(width: number, height: number) {
+    const third = this.localViews[1]
+    if (!third) return
+    const bandHeight = Math.floor(height / 2)
+    const w = Math.max(64, Math.round(width / 8))
+    const h = Math.max(36, Math.round(bandHeight / 8))
+    this.ensureBlur(w, h)
+    const { renderer } = this
+    renderer.setRenderTarget(this.blurA!)
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, w, h)
+    renderer.clear()
+    this.wideCamera.copy(third.camera)
+    this.wideCamera.aspect = width / bandHeight
+    this.wideCamera.updateProjectionMatrix()
+    // La vista ancha es la de P3: su propio cuerpo no debe salir en el fondo.
+    this.remotePlayers.setPlayerVisible(third.slot.id, false)
+    renderer.render(this.sky.view.scene, this.wideCamera)
+    renderer.render(this.scene, this.wideCamera)
+    this.remotePlayers.setPlayerVisible(third.slot.id, true)
+    this.blurPass(this.blurA!, this.blurB!, 2 / w, 0, w, h)
+    this.blurPass(this.blurB!, this.blurA!, 0, 2 / h, w, h)
+    renderer.setRenderTarget(null)
+    renderer.setScissorTest(true)
+    renderer.setViewport(0, 0, width, bandHeight)
+    renderer.setScissor(0, 0, width, bandHeight)
+    this.blurMaterial!.uniforms.tDiffuse.value = this.blurA!.texture
+    this.blurMaterial!.uniforms.direction.value.set(0, 0)
+    renderer.render(this.blurScene!, this.blurCamera!)
+  }
+
+  private disposeBlur() {
+    this.blurA?.dispose()
+    this.blurB?.dispose()
+    this.blurMaterial?.dispose()
+    if (this.blurQuad) {
+      this.blurQuad.geometry.dispose()
+      this.blurScene?.remove(this.blurQuad)
+    }
+    this.blurA = this.blurB = null
+    this.blurScene = null
+    this.blurCamera = null
+    this.blurMaterial = null
+    this.blurQuad = null
+    this.blurSize = { w: 0, h: 0 }
   }
 
   /**

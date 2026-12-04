@@ -399,7 +399,14 @@ export class Simulation {
     // Los que salgan ahora, con la apariencia de la amenaza: la del tótem, la de la Noche Eterna o la de siempre.
     this.enemies.look = this.threat.state.totem ? 2 : this.threat.state.eternal ? 1 : 0
     // Los del mundo (meteoritos) no traen de dónde: caen de arriba y no se paran.
-    const hits: { playerId: PlayerId; damage: number; from?: { x: number; z: number }; daze?: true; burn?: true; burning?: true }[] = this.enemies.step(STEP, prey, this.clock.phase, this.clock.day)
+    const hits: { playerId: PlayerId; damage: number; from?: { x: number; z: number }; daze?: true; burn?: true; burning?: true }[] = this.enemies.step(
+      STEP,
+      prey,
+      this.clock.phase,
+      this.clock.day,
+      this.matchRules?.local ? 1 : prey.length,
+      this.matchRules?.enemyCap,
+    )
     hits.push(...this.projectiles.step(this.tick, prey))
     // Detrás de los proyectiles: la roca gorda estalla en el mismo paso en que cae. En el aire, la onda pasa por debajo.
     hits.push(...this.hazards.step(this.tick, present.map(({ id, player, alive, shieldUntil }) => ({ id, pos: player.pos, alive: alive && this.tick >= shieldUntil, grounded: player.grounded }))))

@@ -133,6 +133,35 @@ function resultLines(parent: HTMLElement, lines: readonly string[]) {
 
 let soloDifficulty: Difficulty = 'normal'
 
+const LOCAL_NICKS_KEY = 'muck-local-nicks'
+const DEFAULT_LOCAL_NICKS = ['Jugador 1', 'Jugador 2', 'Jugador 3', 'Jugador 4']
+let localPlayers = 2
+let localNicks = loadLocalNicks()
+
+function loadLocalNicks(): string[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_NICKS_KEY)
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null
+    if (Array.isArray(parsed) && parsed.every((name) => typeof name === 'string')) {
+      return DEFAULT_LOCAL_NICKS.map((fallback, i) => (parsed[i] as string | undefined)?.slice(0, 12) || fallback)
+    }
+  } catch {
+    // Sin almacenamiento o con datos rotos: los nombres por defecto.
+  }
+  return [...DEFAULT_LOCAL_NICKS]
+}
+
+function saveLocalNicks() {
+  try {
+    localStorage.setItem(LOCAL_NICKS_KEY, JSON.stringify(localNicks))
+  } catch {
+    // Sin almacenamiento no pasa nada: solo se pierden los nombres al recargar.
+  }
+}
+
+/** Mandos conectados que la Gamepad API conoce ahora (puede ser 0 hasta que se pulse un botón). */
+const connectedPads = () => (navigator.getGamepads?.() ?? []).filter((pad) => pad?.connected).length
+
 /** Las pantallas que no dependen de la red: también sin la bandera multijugador. */
 export function installCoreScreens(menu: MenuScreens) {
   const { game } = menu
@@ -143,6 +172,51 @@ export function installCoreScreens(menu: MenuScreens) {
     logo(root)
     const actions = make('div', 'menu-stack', root)
     button(actions, 'Jugar solo', 'primary', () => menu.go('solo-difficulty'))
+    button(actions, 'Partida local', '', () => menu.go('local'))
+    return { root }
+  })
+
+  menu.register('local', (menu) => {
+    const root = panel()
+    backButton(root, menu)
+    make('h1', 'menu-title', root).textContent = 'Partida local'
+    make('p', 'menu-text', root).textContent = 'Jugador 1 con teclado y ratón. Los demás, con mando. Todo en la misma pantalla, sin red.'
+    const counts = make('div', 'menu-row', root)
+    for (const count of [2, 3, 4]) {
+      button(counts, `${count} jugadores`, count === localPlayers ? 'small primary' : 'small', () => {
+        localPlayers = count
+        menu.refresh()
+      })
+    }
+    const names = make('div', 'menu-stack', root)
+    for (let i = 0; i < localPlayers; i++) {
+      const input = make('input', '', names)
+      input.type = 'text'
+      input.maxLength = 12
+      input.value = localNicks[i]!
+      input.spellcheck = false
+      input.addEventListener('input', () => {
+        localNicks[i] = input.value.slice(0, 12)
+      })
+      field(names, i === 0 ? 'Jugador 1 · teclado y ratón' : `Jugador ${i + 1} · mando ${i}`, input)
+    }
+    const pads = connectedPads()
+    const missing = Math.max(0, localPlayers - 1 - pads)
+    const status = make('p', missing ? 'menu-status error' : 'menu-status', root)
+    status.textContent = missing
+      ? `Mandos detectados: ${pads}. Faltan ${missing}. Conecta uno y pulsa "Actualizar mandos". Si el navegador no los ve, pulsa un botón en cada mando.`
+      : `Mandos detectados: ${pads}. Listo para empezar.`
+    button(make('div', 'menu-row', root), 'Actualizar mandos', 'small', () => menu.refresh())
+    const foot = make('div', 'menu-foot menu-stack', root)
+    const start = button(foot, 'Empezar', 'primary', () => {
+      if (missing) return
+      localNicks = localNicks.map((name, i) => name.trim() || `Jugador ${i + 1}`)
+      saveLocalNicks()
+      menu.choice = null
+      game.startLocal(localPlayers, localNicks.slice(0, localPlayers))
+      void game.play()
+    })
+    start.disabled = missing > 0
     return { root }
   })
 

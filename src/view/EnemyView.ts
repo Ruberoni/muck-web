@@ -320,7 +320,8 @@ export class EnemyView {
   }
 
   /** Por frame: coloca los modelos entre el paso anterior y el actual (alpha = 1: posición simulada). */
-  update(dt: number, enemies: readonly EnemyData[], alpha: number, viewer: { x: number; z: number } = { x: 0, z: 0 }) {
+  update(dt: number, enemies: readonly EnemyData[], alpha: number, viewer: { x: number; z: number } | readonly { x: number; z: number }[] = { x: 0, z: 0 }) {
+    const points: readonly { x: number; z: number }[] = Array.isArray(viewer) ? viewer : [viewer]
     this.seen.clear()
     for (const e of enemies) {
       this.seen.add(e.id)
@@ -345,7 +346,9 @@ export class EnemyView {
         model.rig?.die()
       }
       // Los lejanos animan menos y no proyectan sombra; los cercanos, como siempre.
-      model.distance = Math.hypot(model.x - viewer.x, model.z - viewer.z)
+      let distance = Infinity
+      for (const point of points) distance = Math.min(distance, Math.hypot(model.x - point.x, model.z - point.z))
+      model.distance = distance
       this.setShadow(model, model.distance <= SHADOW_RANGE)
       if (dt > 0 && model.rig && !this.animationPaused) {
         const hz = model.distance < ANIMATION_NEAR ? 0 : model.distance < ANIMATION_FAR ? ANIMATION_FAR_HZ : ANIMATION_VERY_FAR_HZ

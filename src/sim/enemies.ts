@@ -313,7 +313,7 @@ export class Enemies {
    * Paso fijo: aparece, persigue y ataca. `players` son los jugadores que están en el mundo (ordenados por id);
    * persiguen al vivo más cercano. Devuelve el daño que recibe cada jugador en este paso (solo los que reciben).
    */
-  step(dt: number, players: readonly EnemyPrey[], phase: number, day: number): EnemyDamage[] {
+  step(dt: number, players: readonly EnemyPrey[], phase: number, day: number, capPlayers = players.length, cap = Infinity): EnemyDamage[] {
     const prey = players.filter((p) => p.alive)
     if (!this.quiet) {
       this.stepPending(dt)
@@ -321,12 +321,13 @@ export class Enemies {
         this.spawnTimer -= dt
         if (this.spawnTimer <= 1e-9) {
           const count = this.list.filter((e) => isCommon(e.type)).length + this.pending.length
-          if (prey.length && !this.calm && count < enemyCapFor(day, players.length)) {
+          const limit = Math.min(enemyCapFor(day, capPlayers), cap)
+          if (prey.length && !this.calm && count < limit) {
             // Por turnos: cada aparición elige a un jugador vivo distinto.
             const around = prey[this.spawnTurn++ % prey.length]
-            this.queueSpawn(around, prey, (x, z) => spawnType(this.rng(), day, this.island.biomeAt(x, z)), enemyCapFor(day, players.length) - count)
+            this.queueSpawn(around, prey, (x, z) => spawnType(this.rng(), day, this.island.biomeAt(x, z)), limit - count)
           }
-          this.spawnTimer = spawnIntervalFor(players.length) * this.scaling.spawnInterval
+          this.spawnTimer = spawnIntervalFor(capPlayers) * this.scaling.spawnInterval
         }
         this.trySpawnBoss(prey, players.length, phase, day)
       } else {

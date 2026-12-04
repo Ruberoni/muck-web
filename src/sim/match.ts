@@ -28,6 +28,10 @@ export interface MatchRules {
   /** Jugadores con los que empezó. */
   players: number
   difficulty: Difficulty
+  /** Partida local en pantalla dividida: el tope de mobs no escala por jugador. */
+  local?: boolean
+  /** Tope duro de mobs comunes en esta partida (solo local, por rendimiento). */
+  enemyCap?: number
 }
 
 export const DEFAULT_RULES: MatchRules = { players: 1, difficulty: 'normal' }

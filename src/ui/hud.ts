@@ -52,6 +52,7 @@ export class Hud {
   private eatingFill: HTMLElement
   private eatingShown = -1
   private last = { health: -1, regen: 0, warming: false, hunger: -1, stamina: -1, exhausted: false, food: null as ItemId | null, prompt: '', effects: '', clock: '', tonight: '', light: '', boss: '' }
+  private nameTag: HTMLElement | null = null
 
   constructor(container: HTMLElement) {
     const root = el('div', 'hud', container)
@@ -98,6 +99,43 @@ export class Hud {
     }
 
     this.inventory = new InventoryScreen(root)
+  }
+
+  /** El objeto se rehace con el HUD; al salir del modo local se quita del DOM. */
+  destroy() {
+    this.root.remove()
+  }
+
+  /** Nombre del jugador en la esquina de su vista (null lo quita). */
+  setName(name: string | null) {
+    if (!name) {
+      this.nameTag?.remove()
+      this.nameTag = null
+      return
+    }
+    if (!this.nameTag) this.nameTag = el('div', 'local-name', this.root)
+    this.nameTag.textContent = name
+  }
+
+  /**
+   * Coloca el HUD en un rectángulo de la pantalla (pantalla dividida) o lo devuelve a pantalla completa (`null`).
+   * El inventario y el resto de paneles son `absolute` dentro de `.hud`, así que quedan recortados a su vista.
+   */
+  setViewport(rect: { x: number; y: number; w: number; h: number } | null) {
+    if (!rect) {
+      this.root.classList.remove('split')
+      for (const property of ['position', 'left', 'top', 'width', 'height', 'inset', 'overflow'] as const) this.root.style[property] = ''
+      return
+    }
+    this.root.classList.add('split')
+    this.root.style.position = 'absolute'
+    // `inset` es un atajo: hay que limpiarlo antes de poner left/top, o los borra.
+    this.root.style.inset = 'auto'
+    this.root.style.left = `${rect.x}px`
+    this.root.style.top = `${rect.y}px`
+    this.root.style.width = `${rect.w}px`
+    this.root.style.height = `${rect.h}px`
+    this.root.style.overflow = 'hidden'
   }
 
   /**

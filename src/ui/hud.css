@@ -12,6 +12,32 @@
   --minimap: clamp(96px, min(20vw, 24vh), 160px);
 }
 
+/* Pantalla dividida: cada HUD vive en su rectángulo y encoge lo justo para caber. */
+.hud.split {
+  --slot: 32px;
+  --minimap: 84px;
+  font-size: 13px;
+}
+.hud.split .inventory-panel {
+  transform: scale(0.72);
+  transform-origin: center;
+}
+.hud.split .day { font-size: 12px; }
+.hud.split .tonight, .hud.split .lit { font-size: 11px; }
+.local-name {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.5);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
 .crosshair {
   position: absolute;
   left: 50%;
@@ -407,6 +433,7 @@ body.camera-look, body.camera-look * { cursor: none !important; }
 .inventory-grid.hotbar-row { margin-top: 6px; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / 0.2); }
 .inventory .slot { cursor: pointer; }
 .inventory .slot:hover { background: rgb(255 255 255 / 0.12); }
+.inventory [data-focus]:focus { outline: 2px solid #7fd3ff; outline-offset: 2px; }
 .inventory .slot.picked { border-color: #7fd3ff; box-shadow: 0 0 0 2px #7fd3ff; }
 .inventory .slot.dragging { opacity: 0.45; }
 .inventory-station { display: grid; gap: 10px; align-content: start; min-width: 0; }

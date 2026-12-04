@@ -10,6 +10,8 @@ const game = new Game(container)
 if (import.meta.env.DEV) {
   import('./debug').then(({ installDebug }) => {
     const debug = installDebug(game)
+    // `?local=2|3|4`: partida local en pantalla dividida (solo desarrollo; ver debugLocal.ts).
+    import('./debugLocal').then(({ installLocalFromQuery }) => installLocalFromQuery(game))
     // `?split=2|3|4`: prototipo de pantalla dividida para medir el coste (ver debugSplit.ts).
     import('./debugSplit').then(({ installSplitPreview }) => installSplitPreview(game, debug))
     // `?arena=<enemigo>&modo=vanilla|inmortal`: el laboratorio de enemigos (ver arena/). `?muestra=` sigue valiendo.

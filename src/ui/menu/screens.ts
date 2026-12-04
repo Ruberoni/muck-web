@@ -2,13 +2,13 @@ import type { GameState } from '../../game/states'
 import type { MatchEnd } from '../../sim/match'
 
 /** Las pantallas del menú: una a la vez, sin scroll. null: en partida, sin menú. */
-export type Screen = 'home' | 'invite' | 'join' | 'solo-difficulty' | 'room' | 'countdown' | 'pause' | 'dead' | 'results' | 'loading'
+export type Screen = 'home' | 'invite' | 'join' | 'solo-difficulty' | 'local' | 'room' | 'countdown' | 'pause' | 'dead' | 'results' | 'loading'
 
 /** Las que se abren encima de otra y vuelven a ella (con "Volver" o Esc). */
 export type SubScreen = 'controls' | 'settings' | 'difficulty-room'
 
 /** Las que se eligen desde el inicio (y vuelven a él con "Volver" o Esc). */
-export type Choice = 'join' | 'solo-difficulty'
+export type Choice = 'join' | 'solo-difficulty' | 'local'
 
 /** Todo lo que decide la pantalla: el estado del juego y lo que el menú ha ido eligiendo. */
 export interface ScreenInput {
@@ -42,13 +42,15 @@ export function screenFor(input: ScreenInput): Screen | null {
   if (input.loading) return 'loading'
   if (input.hasLobby && input.inRoom) return input.results ? 'results' : 'room'
   if (input.choice === 'solo-difficulty') return 'solo-difficulty'
+  if (input.choice === 'local') return 'local'
   if (input.hasLobby && input.choice === 'join') return 'join'
   if (input.hasLobby && input.inviteCode) return 'invite'
   return 'home'
 }
 
 /** A qué pantalla vuelve "Volver" (o Esc) desde una elegida en el inicio; null si no se vuelve a ninguna. */
-export const backFrom = (screen: Screen | null): 'home' | null => (screen === 'join' || screen === 'solo-difficulty' ? 'home' : null)
+export const backFrom = (screen: Screen | null): 'home' | null =>
+  screen === 'join' || screen === 'solo-difficulty' || screen === 'local' ? 'home' : null
 
 /**
  * Qué hace Esc en el menú: `back` cierra la sub-pantalla de arriba o vuelve al inicio; `resume` es la pausa, que

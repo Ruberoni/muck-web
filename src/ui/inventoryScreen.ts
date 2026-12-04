@@ -58,6 +58,13 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, pa
   return node
 }
 
+/** Marca un elemento para que el mando pueda enfocarlo y activarlo con A (los clics ya están puestos). */
+const focusable = <T extends HTMLElement>(element: T): T => {
+  element.dataset.focus = ''
+  element.tabIndex = -1
+  return element
+}
+
 interface SlotView {
   root: HTMLElement
   icon: HTMLElement
@@ -98,6 +105,8 @@ export class InventoryScreen {
   onstation: ((action: Extract<ActionData, { kind: 'station' }>) => void) | null = null
   onequip: ((action: Extract<ActionData, { kind: 'equip' | 'unequip' }>) => void) | null = null
   onshop: ((action: Extract<ActionData, { kind: 'shop' }>) => void) | null = null
+  /** Si la pantalla escucha el teclado. En local, las pantallas de los mandos no: usan el foco. */
+  keyboard = true
   /** Teclas asignadas: de aquí salen las que cierran la pantalla, la que tira y la que nombra la ayuda. */
   private bindings: Bindings = { ...DEFAULT_BINDINGS }
   private root: HTMLElement
@@ -154,7 +163,7 @@ export class InventoryScreen {
     el('h2', 'title', slotsColumn).textContent = 'Inventario'
     const equipment = el('div', 'inventory-equipment', slotsColumn)
     for (const which of EQUIP_SLOTS) {
-      const root = el('div', 'slot equip-slot', equipment)
+      const root = focusable(el('div', 'slot equip-slot', equipment))
       el('span', 'equip-slot-name', root).textContent = EQUIP_SLOT_NAMES[which]
       root.addEventListener('click', () => {
         if (!this.inventory?.equipped[which]) return
@@ -175,7 +184,7 @@ export class InventoryScreen {
     const backpack = el('div', 'inventory-grid', slotsColumn)
     const hotbar = el('div', 'inventory-grid hotbar-row', slotsColumn)
     for (let i = 0; i < INVENTORY_SIZE; i++) {
-      const root = el('div', 'slot', i < SLOT_COUNT ? hotbar : backpack)
+      const root = focusable(el('div', 'slot', i < SLOT_COUNT ? hotbar : backpack))
       if (i < SLOT_COUNT) el('span', 'key', root).textContent = String(i + 1)
       root.addEventListener('click', (e) => {
         // Con una estación abierta, un clic en lo que procesa o quema lo mete (sin casilla elegida a medias).
@@ -221,7 +230,7 @@ export class InventoryScreen {
       const groupRoot = el('div', 'recipe-group-box', list)
       el('h3', 'recipe-group', groupRoot).textContent = group.title
       for (const recipe of group.recipes) {
-        const root = el('div', 'recipe', groupRoot)
+        const root = focusable(el('div', 'recipe', groupRoot))
         root.title = ITEM_NAMES[recipe.result]
         el('div', 'icon', root).innerHTML = ICONS[recipe.result]
         el('span', 'name', root).textContent = ITEM_NAMES[recipe.result]
@@ -250,7 +259,7 @@ export class InventoryScreen {
     const burnTrack = el('div', 'station-bar burn', fuelRow)
     for (const slot of STATION_SLOTS) {
       const parent = slot === 'fuel' ? fuelRow : machine
-      const root = document.createElement('div')
+      const root = focusable(document.createElement('div'))
       root.className = 'slot station-slot'
       parent.insertBefore(root, slot === 'output' ? null : slot === 'fuel' ? burnTrack : progressTrack)
       el('span', 'station-slot-name', root).textContent = STATION_SLOT_NAMES[slot]
@@ -310,17 +319,52 @@ export class InventoryScreen {
     if (open) {
       // Hasta el primer `updateRecipes` no se enseña ninguna receta de estación: nunca se listan bloqueadas.
       for (const group of this.recipeGroups) group.root.hidden = group.station !== null
-      window.addEventListener('keydown', this.onKey)
-      window.addEventListener('keyup', this.onKeyUp)
+      if (this.keyboard) {
+        window.addEventListener('keydown', this.onKey)
+        window.addEventListener('keyup', this.onKeyUp)
+      }
       window.addEventListener('blur', this.stopCamera)
       document.addEventListener('visibilitychange', this.onVisibility)
     } else {
-      window.removeEventListener('keydown', this.onKey)
-      window.removeEventListener('keyup', this.onKeyUp)
+      if (this.keyboard) {
+        window.removeEventListener('keydown', this.onKey)
+        window.removeEventListener('keyup', this.onKeyUp)
+      }
       window.removeEventListener('blur', this.stopCamera)
       document.removeEventListener('visibilitychange', this.onVisibility)
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     }
     this.render()
+    if (open) this.focusFirst()
+  }
+
+  /** Elementos que puede recorrer el mando, en orden de lectura: casillas, equipo, recetas y tienda. */
+  private focusables(): HTMLElement[] {
+    return [...this.root.querySelectorAll<HTMLElement>('[data-focus]')].filter((element) => !element.closest('[hidden]'))
+  }
+
+  /** Pone el foco en el primer elemento visible (al abrir la pantalla). */
+  focusFirst() {
+    const first = this.focusables()[0]
+    if (!first) return
+    first.focus({ preventScroll: true })
+    first.scrollIntoView?.({ block: 'nearest' })
+  }
+
+  /** Mueve el foco `step` elementos por la pantalla, con la vuelta al principio. */
+  focusStep(step: number) {
+    const list = this.focusables()
+    if (!list.length) return
+    const current = list.indexOf(document.activeElement as HTMLElement)
+    const next = list[(current + step + list.length) % list.length]!
+    next.focus({ preventScroll: true })
+    next.scrollIntoView?.({ block: 'nearest' })
+  }
+
+  /** Activa lo que tenga el foco, como un clic del ratón. */
+  activateFocused() {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && this.root.contains(active)) active.click()
   }
 
   /** Con la pantalla abierta, lleva a la vista las casillas o las recetas (en pantallas estrechas van apiladas). */
@@ -399,7 +443,7 @@ export class InventoryScreen {
     this.shopCoins = el('p', 'shop-coins', this.shopColumn)
     const tabs = el('div', 'shop-tabs', this.shopColumn)
     const tab = (mode: 'buy' | 'sell' | 'boost', text: string) => {
-      const button = el('button', 'shop-tab', tabs)
+      const button = focusable(el('button', 'shop-tab', tabs))
       button.type = 'button'
       button.textContent = text
       button.tabIndex = -1
@@ -413,7 +457,7 @@ export class InventoryScreen {
     // Con qué se paga la mejora que se elija: solo se ve en la pestaña de mejoras.
     this.shopPayRow = el('div', 'shop-tabs', this.shopColumn)
     const pay = (payment: BoostPayment) => {
-      const button = el('button', 'shop-tab', this.shopPayRow)
+      const button = focusable(el('button', 'shop-tab', this.shopPayRow))
       button.type = 'button'
       button.textContent = PAYMENT_NAMES[payment]
       button.tabIndex = -1
@@ -447,7 +491,7 @@ export class InventoryScreen {
     this.shopHint.textContent = this.shopMode === 'boost' ? BOOST_HINT : SHOP_HINT
     const rows: HTMLElement[] = []
     const row = (icon: ItemId, name: string, cost: string, problem: string | null, onclick: () => void, title = name) => {
-      const root = document.createElement('div')
+      const root = focusable(document.createElement('div'))
       root.className = 'recipe'
       root.classList.toggle('available', !problem)
       root.title = title
