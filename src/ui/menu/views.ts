@@ -137,9 +137,11 @@ const LOCAL_NICKS_KEY = 'muck-local-nicks'
 const DEFAULT_LOCAL_NICKS = ['Jugador 1', 'Jugador 2', 'Jugador 3', 'Jugador 4']
 let localPlayers = 2
 let localNicks = loadLocalNicks()
-/** Mando asignado a cada jugador; el 0 es teclado y ratón y no usa mando. */
+/** Mando asignado a cada jugador; en P1, null significa teclado y ratón. */
 let localDevices: (number | null)[] = [null, null, null, null]
 let localReady = [true, true, true, true]
+/** Mientras sea true, P1 usa mando si hay uno para cada jugador; al elegir dispositivo a mano, se respeta. */
+let localPrimaryAuto = true
 
 function loadLocalNicks(): string[] {
   try {
@@ -169,6 +171,8 @@ const connectedPadList = () =>
 /** Reparte los mandos libres entre los jugadores que no tengan uno; no duplica índices. */
 function assignLocalPads() {
   const pads = connectedPadList().map((pad) => pad.index)
+  if (localPrimaryAuto) localDevices[0] = pads.length >= localPlayers ? pads[0]! : null
+  else if (localDevices[0] !== null && !pads.includes(localDevices[0])) localDevices[0] = null
   for (let i = 1; i < 4; i++) if (localDevices[i] !== null && !pads.includes(localDevices[i]!)) localDevices[i] = null
   const used = new Set(localDevices.filter((value): value is number => value !== null))
   for (let i = 1; i < localPlayers; i++) {
@@ -185,10 +189,11 @@ function assignLocalPads() {
 function localProblems(): string[] {
   const problems: string[] = []
   const used = new Map<number, number>()
-  for (let i = 1; i < localPlayers; i++) {
+  for (let i = 0; i < localPlayers; i++) {
     const pad = localDevices[i]
+    // P1 puede jugar con teclado y ratón (null): no necesita mando.
     if (pad === null) {
-      problems.push(`Jugador ${i + 1}: falta un mando`)
+      if (i > 0) problems.push(`Jugador ${i + 1}: falta un mando`)
       continue
     }
     if (!connectedPadList().some((connected) => connected.index === pad)) problems.push(`Jugador ${i + 1}: mando ${pad + 1} desconectado`)
@@ -219,7 +224,7 @@ export function installCoreScreens(menu: MenuScreens) {
     const root = panel()
     backButton(root, menu)
     make('h1', 'menu-title', root).textContent = 'Sala local'
-    make('p', 'menu-text', root).textContent = 'Sin red: todos en este navegador. Jugador 1 con teclado y ratón; los demás, con su mando.'
+    make('p', 'menu-text', root).textContent = 'Sin red: todos en este navegador. Jugador 1 puede usar teclado y ratón o un mando; los demás, su mando. Si hay cuatro mandos, los cuatro pueden jugar con mando.'
     const counts = make('div', 'menu-row', root)
     for (const count of [2, 3, 4]) {
       button(counts, `${count} jugadores`, count === localPlayers ? 'small primary' : 'small', () => {
@@ -244,32 +249,32 @@ export function installCoreScreens(menu: MenuScreens) {
         localNicks[i] = name.value.slice(0, 12)
       })
 
-      if (i === 0) {
-        make('span', 'menu-local-device', row).textContent = 'Teclado + ratón'
-      } else {
-        const select = make('select', 'menu-local-device', row)
-        const none = make('option', '', select)
-        none.value = ''
-        none.textContent = '— sin mando —'
-        const pads = connectedPadList()
-        for (const pad of pads) {
-          const option = make('option', '', select)
-          option.value = String(pad.index)
-          option.textContent = `Mando ${pad.index + 1} · ${pad.id.slice(0, 18)}`
-        }
-        const current = localDevices[i]
-        if (current !== null && !pads.some((pad) => pad.index === current)) {
-          const option = make('option', '', select)
-          option.value = String(current)
-          option.textContent = `Mando ${current + 1} (desconectado)`
-        }
-        select.value = current === null ? '' : String(current)
-        select.setAttribute('aria-label', `Mando del jugador ${i + 1}`)
-        select.addEventListener('change', () => {
-          localDevices[i] = select.value === '' ? null : Number(select.value)
-          menu.refresh()
-        })
+      const select = make('select', 'menu-local-device', row)
+      const none = make('option', '', select)
+      none.value = ''
+      none.textContent = i === 0 ? 'Teclado + ratón' : '— sin mando —'
+      const pads = connectedPadList()
+      for (const pad of pads) {
+        const option = make('option', '', select)
+        option.value = String(pad.index)
+        option.textContent = `Mando ${pad.index + 1} · ${pad.id.slice(0, 18)}`
       }
+      const current = localDevices[i]
+      if (current !== null && !pads.some((pad) => pad.index === current)) {
+        const option = make('option', '', select)
+        option.value = String(current)
+        option.textContent = `Mando ${current + 1} (desconectado)`
+      }
+      select.value = current === null ? '' : String(current)
+      select.setAttribute('aria-label', i === 0 ? 'Dispositivo del jugador 1' : `Mando del jugador ${i + 1}`)
+      select.addEventListener('change', () => {
+        localPrimaryAuto = false
+        localDevices[i] = select.value === '' ? null : Number(select.value)
+        // El mismo mando no puede estar en dos jugadores: se libera el otro.
+        for (let other = 0; other < localPlayers; other++) if (other !== i && localDevices[other] === localDevices[i]) localDevices[other] = null
+        assignLocalPads()
+        menu.refresh()
+      })
 
       const ready = button(row, localReady[i] ? 'Listo' : 'No listo', localReady[i] ? 'small primary' : 'small', () => {
         localReady[i] = !localReady[i]
@@ -295,7 +300,7 @@ export function installCoreScreens(menu: MenuScreens) {
       localNicks = localNicks.map((value, i) => value.trim() || `Jugador ${i + 1}`)
       saveLocalNicks()
       menu.choice = null
-      game.startLocal(localPlayers, localNicks.slice(0, localPlayers), localDevices.slice(1, localPlayers))
+      game.startLocal(localPlayers, localNicks.slice(0, localPlayers), localDevices.slice(0, localPlayers))
       void game.play()
     })
     start.disabled = problems.length > 0

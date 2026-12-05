@@ -258,6 +258,15 @@ describe('Controles y Ajustes desde la sala', () => {
     expect([...document.querySelectorAll('.menu-panel button')].map((b) => b.textContent)).not.toContain('Ajustes')
   })
 
+  it('en el inicio ofrece partida local aunque esté el lobby', () => {
+    const { game, menu } = room()
+    ;(game as { net: unknown }).net = null
+    menu.refresh()
+    const local = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Partida local')!
+    local.click()
+    expect(menu.screen).toBe('local')
+  })
+
   it('en la invitación también; el foco vuelve a la loseta al cerrar Controles', () => {
     const { game, menu } = room()
     ;(game as { net: unknown }).net = null

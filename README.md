@@ -55,7 +55,7 @@ La espada deja una estela que sigue la punta de la hoja por el camino de cada go
 
 ## Pantalla dividida local
 
-Desde el menú, **Partida local** abre la **Sala local**: número de jugadores (2–4), nick de cada uno, mando concreto por jugador, estado **Listo** y validación. No deja empezar si falta un mando, hay dos jugadores con el mismo índice o alguien no está listo; “Actualizar mandos” vuelve a detectarlos. El jugador 1 usa teclado y ratón; los jugadores 2–4, mando. Cada uno tiene su cámara, su HUD y **su propio inventario** dentro de su vista: abrir el inventario de uno no pausa a los demás.
+Desde el menú, **Partida local** abre la **Sala local**: número de jugadores (2–4), nick de cada uno, dispositivo por jugador, estado **Listo** y validación. No deja empezar si falta un mando, hay dos jugadores con el mismo índice o alguien no está listo; “Actualizar mandos” vuelve a detectarlos. **P1 puede usar teclado y ratón o un mando**: si hay cuatro mandos, los cuatro pueden jugar con mando; si no, P1 vuelve a teclado y ratón. Cada jugador tiene su cámara, su HUD y **su propio inventario** dentro de su vista: abrir el inventario de uno no pausa a los demás.
 
 | Mando | Acción |
 | --- | --- |
@@ -68,7 +68,11 @@ Desde el menú, **Partida local** abre la **Sala local**: número de jugadores (
 | LT | correr |
 | LB/RB | cambiar de casilla |
 | Start | abrir o cerrar el inventario |
+| D-pad abajo | tirar uno en partida; mover el foco en el inventario |
+| Back | pausa (solo P1) |
 | D-pad / stick | mover el foco del inventario (A activa) |
+
+P1 puede usar esta misma tabla si elige un mando en la sala; si no, usa teclado y ratón.
 
 - **2 jugadores**: calidad completa, con sombras y LOD normal.
 - **3 jugadores**: dos arriba y uno abajo centrado; las bandas laterales se rellenan con un blur de la propia vista de abajo, no con negro.
@@ -386,7 +390,7 @@ Tráfico (medido en `npm run test:server` con 5 jugadores y 24 enemigos de noche
 
 Para probarlo en local, con `npm run dev` y `npm run dev:server` a la vez:
 
-- El menú tiene el lobby: tu nombre, "Jugar solo", "Crear partida" (deja el código en la URL y en la pausa sale "Copiar enlace") y "Unirse" con un código. `http://localhost:5173/?room=CODIGO` ofrece "Unirse a CODIGO" (con varias pestañas o navegadores se juega con varios).
+- El menú tiene el lobby: tu nombre, "Jugar solo", "Partida local", "Crear partida" (deja el código en la URL y en la pausa sale "Copiar enlace") y "Unirse" con un código. `http://localhost:5173/?room=CODIGO` ofrece "Unirse a CODIGO" (con varias pestañas o navegadores se juega con varios).
 - En una sala, arriba a la izquierda salen la conexión y la lista de jugadores (vida, ping, ausente); los nombres flotan sobre los demás, los compañeros salen en el minimapa con su color y lo que hacen suena donde pasa.
 - Desde la consola: `await __debug.net.create()` crea una sala y deja su código en la URL, y `__debug.net.start()` la empieza; `__debug.net.join('CODIGO')`, `__debug.net.players()`, `__debug.net.addBot()` (otro jugador en la misma pestaña que anda en círculos, se para a talar y picar lo que puede y se fabrica un hacha y un pico de madera en cuanto tiene madera), `__debug.net.setLatency(100, 30)` (retraso artificial en ms), `__debug.net.drop()` (corta la conexión para probar la reconexión) y `__debug.net.stats()` (RTT, margen y correcciones de la predicción).
 - En una sala, los trucos de `__debug` (`give`, `teleport`, `setVitals`, `spawnEnemy`, `placeStructure`, `setPhase`, `setDay`, `throwRock`, `meteor`, `aimAt`) los hace el servidor de desarrollo y devuelven una promesa; el de producción los rechaza.

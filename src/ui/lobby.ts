@@ -158,6 +158,10 @@ export function installLobby(game: Game) {
     nameField(root)
     const actions = make('div', 'menu-stack', root)
     const solo = button(actions, 'Jugar solo', 'primary', () => menu.go('solo-difficulty'))
+    const local = button(actions, 'Partida local', '', () => {
+      error = ''
+      menu.go('local')
+    })
     const create = button(actions, 'Crear partida', '', () => void enter(() => NetSession.create(name(), loadSkin()), ''))
     const join = button(actions, 'Unirse', '', () => {
       error = ''
@@ -165,7 +169,7 @@ export function installLobby(game: Game) {
     })
     solo.dataset.autofocus = ''
     const paint = statusLine(root)
-    const lock = lockWhileBusy(solo, create, join)
+    const lock = lockWhileBusy(solo, local, create, join)
     return { root, update: () => (paint(), lock()) }
   })
 

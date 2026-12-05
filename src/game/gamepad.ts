@@ -11,7 +11,7 @@ export const PAD = {
   next: 'Pad5',
   sprint: 'Pad6',
   altAttack: 'Pad7',
-  drop: 'Pad8',
+  pause: 'Pad8',
   inventory: 'Pad9',
   dpadUp: 'Pad12',
   dpadDown: 'Pad13',
@@ -37,7 +37,7 @@ export const GAMEPAD_BINDINGS: Bindings = {
   inventory: PAD.inventory,
   inventoryCamera: '',
   recipes: '',
-  drop: PAD.drop,
+  drop: PAD.dpadDown,
 }
 
 /** Zona muerta radial: por debajo no se mueve ni gira; después se reescala para que no salte. */

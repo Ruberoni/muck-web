@@ -11,8 +11,9 @@ export function installLocalFromQuery(game: Game) {
   const count = Math.round(Number(params.get('local') ?? 0))
   if (!Number.isInteger(count) || count < 2 || count > 4) return
   try {
-    const pads = params.get('pads') === '1' ? installFakePads() : null
-    game.startLocal(count)
+    const p1pad = params.get('p1pad') === '1'
+    const pads = params.get('pads') === '1' || p1pad ? installFakePads(p1pad ? 4 : 3) : null
+    game.startLocal(count, [], p1pad ? [0, 1, 2, 3].slice(0, count) : [])
     console.info('local-started', game.localDebug())
     const huds = [...document.querySelectorAll<HTMLElement>('.hud')].map((element) => {
       const rect = element.getBoundingClientRect()
@@ -37,7 +38,7 @@ export function installLocalFromQuery(game: Game) {
     game.advance(0)
     console.info('local-mode', { ...game.localDebug(), calls: info.render.calls, triangles: info.render.triangles })
     info.autoReset = autoReset
-    if (pads) runFakePadDemo(game, pads)
+    if (pads) runFakePadDemo(game, pads, p1pad)
     if (params.get('localbench') === '1') {
       const timer = window.setInterval(() => {
         if (game.loads.pending > 0) return
@@ -60,9 +61,9 @@ interface FakePad {
   buttons: { pressed: boolean; value: number }[]
 }
 
-/** Tres mandos falsos (P2–P4) para comprobar el input sin hardware. Solo con `?pads=1`. */
-function installFakePads(): FakePad[] {
-  const pads = [0, 1, 2].map((index) => ({
+/** Tres mandos falsos (P2–P4), o cuatro con P1, para comprobar el input sin hardware. Solo con `?pads=1`/`?p1pad=1`. */
+function installFakePads(count = 3): FakePad[] {
+  const pads = Array.from({ length: count }, (_, index) => ({
     connected: true,
     index,
     axes: [0, 0, 0, 0],
@@ -72,23 +73,25 @@ function installFakePads(): FakePad[] {
   return pads
 }
 
-/** Mueve a P2 con el stick y abre su inventario con Start, dejando el resultado en la consola. */
-function runFakePadDemo(game: Game, pads: FakePad[]) {
+/** Mueve a P1 (si juega con mando) o a P2 con el stick y abre su inventario con Start. */
+function runFakePadDemo(game: Game, pads: FakePad[], p1pad: boolean) {
   const view = () => game.localDebug().views[0]!
-  const before = { ...view().pos }
-  pads[0]!.axes[1] = -1
+  const before = p1pad ? { ...game.slot.player.pos } : { ...view().pos }
+  const pad = pads[0]!
+  pad.axes[1] = -1
   for (let i = 0; i < 30; i++) game.frame(performance.now() + i * 16)
-  pads[0]!.axes[1] = 0
-  console.info('local-pad-move', { before, after: view().pos })
+  pad.axes[1] = 0
+  console.info('local-pad-move', { p1pad, before, after: p1pad ? game.slot.player.pos : view().pos })
 
-  pads[0]!.buttons[9] = { pressed: true, value: 1 }
+  pad.buttons[9] = { pressed: true, value: 1 }
   game.frame(performance.now() + 600)
-  pads[0]!.buttons[9] = { pressed: false, value: 0 }
+  pad.buttons[9] = { pressed: false, value: 0 }
   game.frame(performance.now() + 616)
   const active = document.activeElement as HTMLElement | null
   const rect = active?.getBoundingClientRect()
   console.info('local-pad-inventory', {
-    state: view().state,
+    p1pad,
+    state: p1pad ? game.state : view().state,
     focus: active?.getAttribute('data-focus'),
     rect: rect ? { x: rect.x, y: rect.y, w: rect.width, h: rect.height } : null,
   })

@@ -64,7 +64,7 @@ import { loadSettings, saveSettings, SETTING_RANGES, type Settings } from './set
 import { interpolate, NO_INPUT, rotatePlayer, type PlayerInput } from '../sim/player'
 import { splitRects } from './splitLayout'
 import { LocalPlayerView } from './localPlayer'
-import { GAMEPAD_BINDINGS, PAD } from './gamepad'
+import { GAMEPAD_BINDINGS, GamepadInput, PAD } from './gamepad'
 import type { PlayerSlot, Simulation } from '../sim/Simulation'
 import { LocalMultiSession, LocalSession, type MoveInput, type Session } from '../net/session'
 import type { NetSession } from '../net/netSession'
@@ -211,6 +211,8 @@ export class Game {
   private splitCameras: THREE.PerspectiveCamera[] = []
   /** Jugadores locales extra (P2–P4) de la pantalla dividida; vacío en solo y en red. */
   private localViews: LocalPlayerView[] = []
+  /** Si el jugador principal también juega con mando (4 mandos), este es su input. */
+  private primaryGamepad: GamepadInput | null = null
   private readonly container: HTMLElement
   /** Rectángulos del reparto local, para depuración y para el HUD. */
   private localRects: { x: number; y: number; w: number; h: number }[] = []
@@ -503,6 +505,12 @@ export class Game {
   async play() {
     // El clic es el gesto que permite al navegador empezar a sonar.
     this.sound.unlock()
+    // Si P1 juega con mando no hay ratón que capturar: se entra directamente.
+    if (this.primaryGamepad) {
+      if (this.input.locked) document.exitPointerLock()
+      this.setState('playing')
+      return
+    }
     const ok = await this.input.requestLock()
     if (ok) return
     this.menu.showRetry()
@@ -543,22 +551,28 @@ export class Game {
   }
 
   /**
-   * Empieza una partida local de `count` jugadores en pantalla dividida: el 0 con teclado y ratón, los demás con
-   * mando. El reparto y la cámara de cada uno se montan aquí; la simulación es una sola.
+   * Empieza una partida local de `count` jugadores en pantalla dividida. P1 puede usar teclado y ratón o un mando;
+   * los demás, mando. `pads` es el índice asignado a cada jugador (null en P1 = teclado y ratón).
    */
-  startLocal(count: number, names: readonly string[] = [], padIndices: readonly (number | null)[] = []) {
+  startLocal(count: number, names: readonly string[] = [], pads: readonly (number | null)[] = []) {
     const session = new LocalMultiSession(count)
     session.start({ players: count, difficulty: 'normal' })
     this.setSession(session)
     const clean = (index: number) => names[index]?.trim() || `Jugador ${index + 1}`
     this.hud.setName(clean(0))
-    // Los mandos conectados, por índice real: si están en 2 y 3, P2 usa el 2 y P3 el 3.
+    // Sin asignación explícita: si hay mandos para todos, P1 también juega con mando; si no, P1 teclado y ratón.
     const connected = Array.from(navigator.getGamepads?.() ?? []).flatMap((pad, index) => (pad?.connected ? [index] : []))
+    const primary = pads.length ? pads[0]! : connected.length >= count ? connected[0]! : null
+    this.primaryGamepad?.destroy()
+    this.primaryGamepad = primary === null ? null : new GamepadInput(primary)
+    this.hud.inventory.keyboard = this.primaryGamepad === null
+    if (this.primaryGamepad && this.input.locked) document.exitPointerLock()
+    const extras = pads.length ? pads.slice(1) : connected.length >= count ? connected.filter((index) => index !== primary) : connected
     this.localViews = session.slots
       .slice(1)
       .map((slot, index) => {
-        const assigned = padIndices[index]
-        const gamepad = assigned === undefined ? connected[index] : assigned
+        const assigned = extras[index]
+        const gamepad = assigned === undefined ? undefined : assigned
         return new LocalPlayerView(slot, this.container, gamepad ?? -1, this.settings.fov, clean(index + 1))
       })
     this.snapPlayer = true
@@ -584,6 +598,7 @@ export class Game {
     return {
       players: 1 + this.localViews.length,
       state: this.state,
+      primaryPad: this.primaryGamepad !== null,
       rects: this.localRects,
       views: this.localViews.map((view) => ({
         id: view.slot.id,
@@ -598,6 +613,9 @@ export class Game {
 
   /** Quita las vistas extra y devuelve el HUD principal a pantalla completa. */
   private disposeLocalViews() {
+    this.primaryGamepad?.destroy()
+    this.primaryGamepad = null
+    this.hud.inventory.keyboard = true
     if (!this.localViews.length) return
     for (const view of this.localViews) view.dispose()
     this.localViews = []
@@ -780,6 +798,14 @@ export class Game {
     const { dx, dy } = this.input.consumeMouse()
     const sensitivity = MOUSE_SENSITIVITY * this.settings.sensitivity
     if (rotatesCamera(this.state, this.inventoryLook)) rotatePlayer(this.look, -dx * sensitivity, -dy * sensitivity)
+    // P1 con mando: se lee y se aplica la mirada como a los demás.
+    if (this.primaryGamepad) {
+      this.primaryGamepad.poll(dt)
+      const look = this.primaryGamepad.takeLook()
+      if (rotatesCamera(this.state, this.inventoryLook)) rotatePlayer(this.look, look.dx, look.dy)
+      // P1 puede volver de la pausa con Back sin tocar el teclado.
+      if (this.state === 'paused' && this.primaryGamepad.takePresses().has(PAD.pause)) void this.play()
+    }
     // Los mandos se leen una vez por frame: la mirada va a la frecuencia del monitor y los botones al paso fijo.
     for (const view of this.localViews) view.pollInput(dt)
 
@@ -881,24 +907,39 @@ export class Game {
     if (this.state === 'spectating' || this.state === 'dead') {
       return { move: { buttons: 0, yaw: this.look.yaw, pitch: this.look.pitch }, actions: [] }
     }
+    const pad = this.primaryGamepad
     const { yaw, pitch } = this.look
     const { inventory, player } = this.slot
     // Solo se mandan los `craft` que la predicción da por buenos, con la posición con la que se aplicarán y las
     // estaciones a algo menos de alcance que en la simulación.
     const sendable = (actions: readonly ActionData[]) => sendableActions(actions, inventory, this.craftWorld, player.pos)
     if (this.state === 'inventory') {
+      if (pad) {
+        const presses = pad.takePresses()
+        const wheel = pad.takeWheel()
+        if (anyOf(presses, GAMEPAD_BINDINGS.inventory) || presses.has(PAD.use)) this.closeInventory()
+        if (presses.has(PAD.dpadDown) || presses.has(PAD.dpadRight) || wheel > 0) this.hud.inventory.focusStep(1)
+        if (presses.has(PAD.dpadUp) || presses.has(PAD.dpadLeft) || wheel < 0) this.hud.inventory.focusStep(-1)
+        if (presses.has(PAD.jump)) this.hud.inventory.activateFocused()
+        return { move: { buttons: 0, yaw, pitch }, actions: sendable(this.queued.splice(0)) }
+      }
       // Se anda y se salta con WASD y Espacio, pero no se corre (Mayúsculas + clic es de la pantalla), ni se golpea ni
       // se usa; las acciones, solo las que manda la pantalla (o `__debug`).
       const input = this.inputOverride ? { ...NO_INPUT, ...this.inputOverride } : { ...this.input.state(), sprint: false, block: false }
       return { move: { buttons: inputButtons(input, false, false), yaw, pitch }, actions: sendable(this.queued.splice(0)) }
     }
-    const input = this.inputOverride ? { ...NO_INPUT, ...this.inputOverride } : this.input.state()
-    const bindings = this.settings.bindings
+    const bindings = pad ? GAMEPAD_BINDINGS : this.settings.bindings
+    const input = pad ? pad.state() : this.inputOverride ? { ...NO_INPUT, ...this.inputOverride } : this.input.state()
     const shield = inventory.equipped.shield !== null
     const food = holdsFood(inventory.selectedItem)
-    const presses = this.input.takePresses()
+    const presses = pad ? pad.takePresses() : this.input.takePresses()
+    // P1 con mando puede pausar con Back; en la pausa, Back vuelve a entrar.
+    if (pad && presses.has(PAD.pause)) {
+      this.setState('paused')
+      return { move: { buttons: 0, yaw, pitch }, actions: [] }
+    }
     const pressed = anyOf(presses, bindings.use)
-    const held = this.useOverride ?? this.input.isBindingDown(bindings.use)
+    const held = pad ? pad.useHeld : this.useOverride ?? this.input.isBindingDown(bindings.use)
     // Prioridad del clic derecho: recoger la planta apuntada, abrir la estación apuntada y, si no, usar/bloquear/comer.
     const harvest = harvestable(this.slot.target)
     const station = aimedStation(this.sim.structures.list, player.pos, yaw, CLIENT_STATION_RANGE)
@@ -909,16 +950,16 @@ export class Game {
     input.block = right.block
     const { actions, inventory: openInventory } = stepActions(this.queued.splice(0), {
       presses,
-      wheel: this.input.takeWheel(),
+      wheel: pad ? pad.takeWheel() : this.input.takeWheel(),
       selected: inventory.selected,
       slots: inventory.slots,
-      clickSwings: this.attackOverride === null,
+      clickSwings: pad ? true : this.attackOverride === null,
       bindings,
     })
     if (right.eat && !actions.some((action) => action.kind === 'eat')) actions.push({ kind: 'eat' })
     // El chat no se abre a la vez que el inventario.
-    if (!openInventory && !openedStation) this.chatKey(presses)
-    const attack = this.attackOverride ?? this.input.attackHeld
+    if (!pad && !openInventory && !openedStation) this.chatKey(presses)
+    const attack = pad ? pad.attackHeld : this.attackOverride ?? this.input.attackHeld
     if (openInventory && !openedStation) {
       // Tab y C abren el inventario sin estación: solo se ven las recetas que no piden ninguna.
       this.openStationId = null
