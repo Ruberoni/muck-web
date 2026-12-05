@@ -68,15 +68,26 @@ export class GamepadInput {
   private look = { dx: 0, dy: 0 }
   private move = { forward: false, back: false, left: false, right: false, sprint: false, jump: false }
   connected = false
+  /** Índice del mando ahora mismo: puede cambiar si se reconecta en otro hueco. */
+  private activeIndex: number
+  /** Identidad del mando para recuperarlo tras una reconexión. */
+  private padId: string | null = null
 
   private readonly onGamepad = (event: GamepadEvent) => {
-    if (event.gamepad.index === this.index) this.connected = event.type === 'gamepadconnected'
+    if (event.type === 'gamepadconnected' && (event.gamepad.index === this.activeIndex || event.gamepad.id === this.padId)) {
+      this.activeIndex = event.gamepad.index
+      this.padId = event.gamepad.id
+      this.connected = true
+    } else if (event.type === 'gamepaddisconnected' && event.gamepad.index === this.activeIndex) {
+      this.connected = false
+    }
   }
 
   constructor(
     readonly index: number,
     readonly bindings: Bindings = GAMEPAD_BINDINGS,
   ) {
+    this.activeIndex = index
     window.addEventListener('gamepadconnected', this.onGamepad)
     window.addEventListener('gamepaddisconnected', this.onGamepad)
   }
@@ -88,7 +99,16 @@ export class GamepadInput {
 
   /** Lee el mando y acumula la mirada de este frame. `dt` en segundos. */
   poll(dt: number) {
-    const pad = navigator.getGamepads?.()[this.index]
+    const pads = navigator.getGamepads?.() ?? []
+    let pad = pads[this.activeIndex]
+    // Si se reconectó en otro hueco, se recupera por su identidad.
+    if ((!pad || !pad.connected) && this.padId) {
+      const found = pads.find((candidate) => candidate?.connected && candidate.id === this.padId)
+      if (found) {
+        this.activeIndex = found.index
+        pad = found
+      }
+    }
     if (!pad || !pad.connected) {
       this.connected = false
       this.down.clear()
@@ -99,6 +119,7 @@ export class GamepadInput {
       return
     }
     this.connected = true
+    this.padId = pad.id
 
     const next = new Set<string>()
     pad.buttons.forEach((button, i) => {

@@ -137,6 +137,9 @@ const LOCAL_NICKS_KEY = 'muck-local-nicks'
 const DEFAULT_LOCAL_NICKS = ['Jugador 1', 'Jugador 2', 'Jugador 3', 'Jugador 4']
 let localPlayers = 2
 let localNicks = loadLocalNicks()
+/** Mando asignado a cada jugador; el 0 es teclado y ratón y no usa mando. */
+let localDevices: (number | null)[] = [null, null, null, null]
+let localReady = [true, true, true, true]
 
 function loadLocalNicks(): string[] {
   try {
@@ -160,7 +163,41 @@ function saveLocalNicks() {
 }
 
 /** Mandos conectados que la Gamepad API conoce ahora (puede ser 0 hasta que se pulse un botón). */
-const connectedPads = () => (navigator.getGamepads?.() ?? []).filter((pad) => pad?.connected).length
+const connectedPadList = () =>
+  (navigator.getGamepads?.() ?? []).flatMap((pad, index) => (pad?.connected ? [{ index, id: pad.id }] : []))
+
+/** Reparte los mandos libres entre los jugadores que no tengan uno; no duplica índices. */
+function assignLocalPads() {
+  const pads = connectedPadList().map((pad) => pad.index)
+  for (let i = 1; i < 4; i++) if (localDevices[i] !== null && !pads.includes(localDevices[i]!)) localDevices[i] = null
+  const used = new Set(localDevices.filter((value): value is number => value !== null))
+  for (let i = 1; i < localPlayers; i++) {
+    if (localDevices[i] !== null) continue
+    const free = pads.find((index) => !used.has(index))
+    if (free !== undefined) {
+      localDevices[i] = free
+      used.add(free)
+    }
+  }
+}
+
+/** Lo que impide empezar: mandos sin asignar, repetidos, desconectados o jugadores sin "Listo". */
+function localProblems(): string[] {
+  const problems: string[] = []
+  const used = new Map<number, number>()
+  for (let i = 1; i < localPlayers; i++) {
+    const pad = localDevices[i]
+    if (pad === null) {
+      problems.push(`Jugador ${i + 1}: falta un mando`)
+      continue
+    }
+    if (!connectedPadList().some((connected) => connected.index === pad)) problems.push(`Jugador ${i + 1}: mando ${pad + 1} desconectado`)
+    if (used.has(pad)) problems.push(`Mando ${pad + 1} asignado a dos jugadores`)
+    used.set(pad, i)
+  }
+  for (let i = 0; i < localPlayers; i++) if (!localReady[i]) problems.push(`Jugador ${i + 1}: falta Listo`)
+  return problems
+}
 
 /** Las pantallas que no dependen de la red: también sin la bandera multijugador. */
 export function installCoreScreens(menu: MenuScreens) {
@@ -177,46 +214,91 @@ export function installCoreScreens(menu: MenuScreens) {
   })
 
   menu.register('local', (menu) => {
+    // Al entrar, reparte los mandos libres entre los jugadores que no tengan uno.
+    assignLocalPads()
     const root = panel()
     backButton(root, menu)
-    make('h1', 'menu-title', root).textContent = 'Partida local'
-    make('p', 'menu-text', root).textContent = 'Jugador 1 con teclado y ratón. Los demás, con mando. Todo en la misma pantalla, sin red.'
+    make('h1', 'menu-title', root).textContent = 'Sala local'
+    make('p', 'menu-text', root).textContent = 'Sin red: todos en este navegador. Jugador 1 con teclado y ratón; los demás, con su mando.'
     const counts = make('div', 'menu-row', root)
     for (const count of [2, 3, 4]) {
       button(counts, `${count} jugadores`, count === localPlayers ? 'small primary' : 'small', () => {
         localPlayers = count
+        for (let i = 0; i < count; i++) localReady[i] = true
+        assignLocalPads()
         menu.refresh()
       })
     }
-    const names = make('div', 'menu-stack', root)
+
+    const list = make('div', 'menu-local-players', root)
     for (let i = 0; i < localPlayers; i++) {
-      const input = make('input', '', names)
-      input.type = 'text'
-      input.maxLength = 12
-      input.value = localNicks[i]!
-      input.spellcheck = false
-      input.addEventListener('input', () => {
-        localNicks[i] = input.value.slice(0, 12)
+      const row = make('div', 'menu-local-row', list)
+      make('span', 'menu-local-tag', row).textContent = `P${i + 1}`
+      const name = make('input', 'menu-local-name', row)
+      name.type = 'text'
+      name.maxLength = 12
+      name.value = localNicks[i]!
+      name.spellcheck = false
+      name.setAttribute('aria-label', `Nick del jugador ${i + 1}`)
+      name.addEventListener('input', () => {
+        localNicks[i] = name.value.slice(0, 12)
       })
-      field(names, i === 0 ? 'Jugador 1 · teclado y ratón' : `Jugador ${i + 1} · mando ${i}`, input)
+
+      if (i === 0) {
+        make('span', 'menu-local-device', row).textContent = 'Teclado + ratón'
+      } else {
+        const select = make('select', 'menu-local-device', row)
+        const none = make('option', '', select)
+        none.value = ''
+        none.textContent = '— sin mando —'
+        const pads = connectedPadList()
+        for (const pad of pads) {
+          const option = make('option', '', select)
+          option.value = String(pad.index)
+          option.textContent = `Mando ${pad.index + 1} · ${pad.id.slice(0, 18)}`
+        }
+        const current = localDevices[i]
+        if (current !== null && !pads.some((pad) => pad.index === current)) {
+          const option = make('option', '', select)
+          option.value = String(current)
+          option.textContent = `Mando ${current + 1} (desconectado)`
+        }
+        select.value = current === null ? '' : String(current)
+        select.setAttribute('aria-label', `Mando del jugador ${i + 1}`)
+        select.addEventListener('change', () => {
+          localDevices[i] = select.value === '' ? null : Number(select.value)
+          menu.refresh()
+        })
+      }
+
+      const ready = button(row, localReady[i] ? 'Listo' : 'No listo', localReady[i] ? 'small primary' : 'small', () => {
+        localReady[i] = !localReady[i]
+        menu.refresh()
+      })
+      ready.setAttribute('aria-pressed', String(localReady[i]))
     }
-    const pads = connectedPads()
-    const missing = Math.max(0, localPlayers - 1 - pads)
-    const status = make('p', missing ? 'menu-status error' : 'menu-status', root)
-    status.textContent = missing
-      ? `Mandos detectados: ${pads}. Faltan ${missing}. Conecta uno y pulsa "Actualizar mandos". Si el navegador no los ve, pulsa un botón en cada mando.`
-      : `Mandos detectados: ${pads}. Listo para empezar.`
-    button(make('div', 'menu-row', root), 'Actualizar mandos', 'small', () => menu.refresh())
+
+    const problems = localProblems()
+    const status = make('p', problems.length ? 'menu-status error' : 'menu-status', root)
+    status.textContent = problems.length ? problems.join(' · ') : 'Todo listo. Pulsa Empezar.'
+    if (!connectedPadList().length) {
+      make('p', 'menu-status', root).textContent = 'Si el navegador no ve los mandos, pulsa un botón en cada uno y luego "Actualizar mandos".'
+    }
+    button(make('div', 'menu-row', root), 'Actualizar mandos', 'small', () => {
+      assignLocalPads()
+      menu.refresh()
+    })
+
     const foot = make('div', 'menu-foot menu-stack', root)
     const start = button(foot, 'Empezar', 'primary', () => {
-      if (missing) return
-      localNicks = localNicks.map((name, i) => name.trim() || `Jugador ${i + 1}`)
+      if (localProblems().length) return
+      localNicks = localNicks.map((value, i) => value.trim() || `Jugador ${i + 1}`)
       saveLocalNicks()
       menu.choice = null
-      game.startLocal(localPlayers, localNicks.slice(0, localPlayers))
+      game.startLocal(localPlayers, localNicks.slice(0, localPlayers), localDevices.slice(1, localPlayers))
       void game.play()
     })
-    start.disabled = missing > 0
+    start.disabled = problems.length > 0
     return { root }
   })
 

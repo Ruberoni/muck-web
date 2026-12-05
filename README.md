@@ -55,7 +55,7 @@ La espada deja una estela que sigue la punta de la hoja por el camino de cada go
 
 ## Pantalla dividida local
 
-Desde el menú, **Partida local** abre una partida de 2–4 jugadores en la misma pantalla y sin red. El jugador 1 usa teclado y ratón; los jugadores 2–4, mando. Cada uno tiene su cámara, su HUD y **su propio inventario** dentro de su vista: abrir el inventario de uno no pausa a los demás. El menú pide un mando por cada jugador extra y no deja empezar si faltan (se puede actualizar la lista tras conectarlos).
+Desde el menú, **Partida local** abre la **Sala local**: número de jugadores (2–4), nick de cada uno, mando concreto por jugador, estado **Listo** y validación. No deja empezar si falta un mando, hay dos jugadores con el mismo índice o alguien no está listo; “Actualizar mandos” vuelve a detectarlos. El jugador 1 usa teclado y ratón; los jugadores 2–4, mando. Cada uno tiene su cámara, su HUD y **su propio inventario** dentro de su vista: abrir el inventario de uno no pausa a los demás.
 
 | Mando | Acción |
 | --- | --- |
@@ -74,7 +74,7 @@ Desde el menú, **Partida local** abre una partida de 2–4 jugadores en la mism
 - **3 jugadores**: dos arriba y uno abajo centrado; las bandas laterales se rellenan con un blur de la propia vista de abajo, no con negro.
 - **4 jugadores**: cuadrantes. En 3–4 se activa el perfil de rendimiento: sin sombras, LOD y distancia de dibujado más cortos, sin decoración (césped, flores, setas), resolución interna 0.85–0.9 y un tope local de 8 mobs que no escala por jugador.
 
-El perfil de rendimiento es lo que permite acercarse a 30 fps en una iGPU. Medido en un Intel ADL GT2 a 1080p, 4 vistas de día dan ~31 ms de media y ~38 ms de p95, así que **4 jugadores en iGPU queda al límite**: para 30 fps estables de noche o en hardware más modesto, mejor 2–3 jugadores o una GPU dedicada. El jugador 1 captura el ratón con el primer clic; los mandos se leen por frame y se pueden conectar o desconectar en caliente (el slot se conserva y el HUD avisa).
+El perfil de rendimiento es lo que permite acercarse a 30 fps en una iGPU. Medido en un Intel ADL GT2 a 1080p, 4 vistas de día dan ~31 ms de media y ~38 ms de p95, así que **4 jugadores en iGPU queda al límite**: para 30 fps estables de noche o en hardware más modesto, mejor 2–3 jugadores o una GPU dedicada. El jugador 1 captura el ratón con el primer clic; los mandos se leen por frame y se pueden conectar o desconectar en caliente (el slot se conserva, el HUD avisa y, si el mando reaparece en otro índice, se recupera por su identidad).
 
 ## Crafteo
 

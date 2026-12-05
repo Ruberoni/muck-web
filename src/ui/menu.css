@@ -102,6 +102,45 @@
 
 .menu-stack { display: flex; flex-direction: column; gap: 14px; }
 .menu-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+
+.menu-local-players { display: flex; flex-direction: column; gap: 8px; }
+.menu-local-row {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 0.9fr) minmax(0, 1.1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.menu-local-tag {
+  display: grid;
+  place-items: center;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--wood-darker);
+  border: 2px solid var(--wood);
+  color: var(--accent);
+  font-weight: 900;
+  font-size: 14px;
+}
+.menu-local-name,
+.menu-local-device {
+  height: 38px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--cream);
+  background: var(--wood-darker);
+  border: 2px solid var(--wood);
+  border-radius: 10px;
+}
+.menu-local-device { font-size: 13px; }
+@media (max-width: 520px) {
+  .menu-local-row { grid-template-columns: 34px minmax(0, 1fr) auto; }
+  .menu-local-device { grid-column: 2 / -1; }
+}
 .menu-foot { margin-top: auto; }
 .menu.card .menu-foot { margin-top: 4px; }
 

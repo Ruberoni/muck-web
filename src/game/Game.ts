@@ -546,17 +546,21 @@ export class Game {
    * Empieza una partida local de `count` jugadores en pantalla dividida: el 0 con teclado y ratón, los demás con
    * mando. El reparto y la cámara de cada uno se montan aquí; la simulación es una sola.
    */
-  startLocal(count: number, names: readonly string[] = []) {
+  startLocal(count: number, names: readonly string[] = [], padIndices: readonly (number | null)[] = []) {
     const session = new LocalMultiSession(count)
     session.start({ players: count, difficulty: 'normal' })
     this.setSession(session)
     const clean = (index: number) => names[index]?.trim() || `Jugador ${index + 1}`
     this.hud.setName(clean(0))
     // Los mandos conectados, por índice real: si están en 2 y 3, P2 usa el 2 y P3 el 3.
-    const padIndices = Array.from(navigator.getGamepads?.() ?? []).flatMap((pad, index) => (pad?.connected ? [index] : []))
+    const connected = Array.from(navigator.getGamepads?.() ?? []).flatMap((pad, index) => (pad?.connected ? [index] : []))
     this.localViews = session.slots
       .slice(1)
-      .map((slot, index) => new LocalPlayerView(slot, this.container, padIndices[index] ?? -1, this.settings.fov, clean(index + 1)))
+      .map((slot, index) => {
+        const assigned = padIndices[index]
+        const gamepad = assigned === undefined ? connected[index] : assigned
+        return new LocalPlayerView(slot, this.container, gamepad ?? -1, this.settings.fov, clean(index + 1))
+      })
     this.snapPlayer = true
     this.acc = 0
     // 3–4 vistas van con calidad de rendimiento: sin sombras y con el LOD de props más cerca. 2 mantiene todo.

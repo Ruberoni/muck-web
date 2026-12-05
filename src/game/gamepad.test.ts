@@ -5,6 +5,7 @@ import { GamepadInput, PAD } from './gamepad'
 type FakePad = {
   connected: boolean
   index: number
+  id: string
   axes: number[]
   buttons: { pressed: boolean; value: number }[]
 }
@@ -12,6 +13,7 @@ type FakePad = {
 const pad = (): FakePad => ({
   connected: true,
   index: 0,
+  id: 'Fake Pad',
   axes: [0, 0, 0, 0],
   buttons: Array.from({ length: 16 }, () => ({ pressed: false, value: 0 })),
 })
@@ -87,5 +89,22 @@ describe('GamepadInput', () => {
     input.poll(1 / 60)
     expect(input.connected).toBe(false)
     expect(input.state()).toMatchObject({ forward: false, back: false, left: false, right: false })
+  })
+
+  it('recupera el mismo mando si se reconecta en otro índice', () => {
+    input = new GamepadInput(0)
+    input.poll(1 / 60)
+    expect(input.connected).toBe(true)
+
+    fake.connected = false
+    input.poll(1 / 60)
+    expect(input.connected).toBe(false)
+
+    const reconnected = { ...pad(), index: 1 }
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [null, reconnected] })
+    reconnected.axes[1] = -1
+    input.poll(1 / 60)
+    expect(input.connected).toBe(true)
+    expect(input.state().forward).toBe(true)
   })
 })
