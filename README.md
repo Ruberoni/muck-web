@@ -72,7 +72,7 @@ Desde el menú, **Partida local** abre la **Sala local**: número de jugadores (
 
 - **2 jugadores**: calidad completa, con sombras y LOD normal.
 - **3 jugadores**: dos arriba y uno abajo centrado; las bandas laterales se rellenan con un blur de la propia vista de abajo, no con negro.
-- **4 jugadores**: cuadrantes. En 3–4 se activa el perfil de rendimiento: sin sombras, LOD y distancia de dibujado más cortos, sin decoración (césped, flores, setas), resolución interna 0.85–0.9 y un tope local de 8 mobs que no escala por jugador.
+- **4 jugadores**: cuadrantes. En 3–4 se activa el perfil de rendimiento: sin sombras, LOD y distancia de dibujado más cortos, sin decoración (césped, flores, setas), resolución interna 0.85–0.9 y un tope local de 6–8 mobs (6 con cuatro jugadores) que no escala por jugador.
 
 El perfil de rendimiento es lo que permite acercarse a 30 fps en una iGPU. Medido en un Intel ADL GT2 a 1080p, 4 vistas de día dan ~31 ms de media y ~38 ms de p95, así que **4 jugadores en iGPU queda al límite**: para 30 fps estables de noche o en hardware más modesto, mejor 2–3 jugadores o una GPU dedicada. El jugador 1 captura el ratón con el primer clic; los mandos se leen por frame y se pueden conectar o desconectar en caliente (el slot se conserva, el HUD avisa y, si el mando reaparece en otro índice, se recupera por su identidad).
 
@@ -223,7 +223,9 @@ Los objetos del inventario viven en un solo catálogo, `src/sim/content/items.ts
 
 Los recursos (árboles, rocas, menas y plantas) viven en `src/sim/content/props.ts` (`PROPS`): nombre, familia, herramienta, vida, drop, cantidad, franja de altura, pendiente, forma, sal del azar, pesos por bioma y clave visual. `PROP_DEFS`, `PROP_COUNTS`, `BIOME_FLORA` y las bandas se derivan; la generación es genérica y `src/sim/props.hash.test.ts` fija los hashes de varios seeds para que el refactor no cambie ninguna isla. Las piezas visuales están en `src/view/content/propVisuals.ts` (`PROP_PARTS`/`PROP_MODELS`), indexadas por `PropKind`: añadir un árbol o un mineral es una entrada en `PROPS` más sus piezas/modelos en ese registro; `PropView` solo consume el registro y no cambia.
 
-Las recetas viven en `src/sim/crafting.ts` (`RECIPE_DATA`; `RecipeId` se deriva de sus ids), así que añadir una receta es una entrada más. El mercader también es datos: `OFFERS` y `PURCHASES` salen de la sección `merchant` de cada item (precio de venta, subida y lo que compra). Las estructuras y estaciones siguen en `src/sim/structures.ts` y `src/sim/stations.ts`; el siguiente paso es llevarlas también a registros por pack.
+Las recetas viven en `src/sim/crafting.ts` (`RECIPE_DATA`; `RecipeId` se deriva de sus ids), así que añadir una receta es una entrada más. El mercader también es datos: `OFFERS` y `PURCHASES` salen de la sección `merchant` de cada item (precio de venta, subida y lo que compra).
+
+Las estructuras viven en `src/sim/content/structures.ts` (`STRUCTURES`); `STRUCTURE_DEFS`, `STRUCTURE_KINDS` y `StructureKind` se derivan, y `StructureView` mantiene un registro de modelos indexado por `StructureKind`, así que el compilador obliga a dar modelo a una estructura nueva. Las estaciones y sus procesos siguen en `src/sim/stations.ts` como datos. Los modelos de mano tienen un modelo genérico de respaldo: añadir un item sin modelo propio no rompe la partida; ponerle uno es opcional.
 
 ## Mundo
 

@@ -1,5 +1,4 @@
 import { BUILD_DEFS, copyBuild, deliver, newBuild, type BuildState } from './builds'
-import { LIGHTHOUSE_RADIUS, TOTEM_RADIUS } from './landmarks'
 import type { MatchRules } from './match'
 import { MAX_SLOPE, WATER_LEVEL } from './world/terrain'
 import { DEFAULT_ISLAND, type Island } from './world/island'
@@ -10,35 +9,11 @@ import { CAMPFIRE_HEAL_RANGE, OIL_MAX, PLACE_DISTANCE, PLANE_HP } from './consta
 import { copyStation, followStation, isLit, newStation, STATION_DEFS, stepStation, type StationState } from './stations'
 import type { Vec3 } from './player'
 import { copyShop, newShop, type ShopState } from './merchant'
+import { STRUCTURE_DEFS, STRUCTURE_KINDS, type StructureKind } from './content/structures'
+
+export { STRUCTURE_DEFS, STRUCTURE_KINDS, type StructureDef, type StructureKind } from './content/structures'
 
 const MIN_GROUND = WATER_LEVEL + 0.2
-
-/** Lo que se puede colocar en el mundo. Todas sirven de estación: las recetas dicen cuál hay que tener cerca. */
-export type StructureKind = 'campfire' | 'workbench' | 'furnace' | 'anvil' | 'lighthouse' | 'distiller' | 'totem' | 'plane' | 'grave' | 'merchant'
-
-export interface StructureDef {
-  /** El objeto que se gasta al colocarla; null: no la coloca nadie. */
-  item: ItemId | null
-  radius: number
-  /** Las que no son redondas se colocan de frente a quien las pone; las demás, cada una con su giro. */
-  facesPlacer: boolean
-}
-
-export const STRUCTURE_DEFS: Record<StructureKind, StructureDef> = {
-  campfire: { item: 'campfire', radius: 0.6, facesPlacer: false },
-  workbench: { item: 'workbench', radius: 0.7, facesPlacer: true },
-  furnace: { item: 'furnace', radius: 0.8, facesPlacer: true },
-  anvil: { item: 'anvil', radius: 0.5, facesPlacer: true },
-  lighthouse: { item: null, radius: LIGHTHOUSE_RADIUS, facesPlacer: false },
-  distiller: { item: 'distiller', radius: 0.7, facesPlacer: true },
-  totem: { item: null, radius: TOTEM_RADIUS, facesPlacer: false },
-  plane: { item: null, radius: 3, facesPlacer: false },
-  grave: { item: null, radius: 1, facesPlacer: false },
-  // Al final: el orden es el índice en el cable.
-  merchant: { item: null, radius: 1.8, facesPlacer: false },
-}
-
-export const STRUCTURE_KINDS = Object.keys(STRUCTURE_DEFS) as StructureKind[]
 
 /** Qué estructura coloca cada objeto colocable: con uno de estos en la mano, el clic coloca en vez de golpear. */
 export const PLACEABLE_DEFS: Partial<Record<ItemId, { kind: StructureKind; radius: number }>> = Object.fromEntries(

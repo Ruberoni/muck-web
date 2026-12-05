@@ -531,6 +531,13 @@ function amulet() {
   return g
 }
 
+/** Modelo genérico para un item nuevo que aún no tiene uno propio: un paquete pequeño. */
+function genericItem() {
+  const g = new THREE.Group()
+  g.add(part(new THREE.BoxGeometry(0.16, 0.12, 0.12).translate(0, 0.08, 0), bark))
+  return g
+}
+
 /** Modelo de un objeto a escala de la mano (también se usa, escalado, para los objetos en el suelo). */
 export function itemModel(item: ItemId): THREE.Group {
   switch (item) {
@@ -651,6 +658,9 @@ export function itemModel(item: ItemId): THREE.Group {
       return boots(ironHead)
     case 'mithril_boots':
       return boots(mithrilHead)
+    default:
+      // Un item añadido al catálogo sin modelo propio se ve como un paquete: no rompe la partida.
+      return genericItem()
   }
 }
 

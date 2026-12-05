@@ -112,7 +112,7 @@ export class LocalMultiSession implements Session {
   start(rules: MatchRules, island: Island = pickIsland(randomSeed())) {
     // El reloj y la dificultad se ajustan al número de jugadores de la sesión, no a lo que diga la pantalla.
     // En local el tope de mobs no escala por jugador y se queda en 8: cuatro vistas no dan para 24 a 30 fps.
-    this.sim.startMatch({ ...rules, players: this.slots.length, local: true, enemyCap: 8 }, island)
+    this.sim.startMatch({ ...rules, players: this.slots.length, local: true, enemyCap: this.slots.length >= 4 ? 6 : 8 }, island)
   }
 
   surrender(): SimEvent[] {

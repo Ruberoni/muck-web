@@ -21,6 +21,9 @@ describe('LocalMultiSession', () => {
     expect(session.sim.rules.players).toBe(3)
     expect(session.sim.rules.local).toBe(true)
     expect(session.sim.rules.enemyCap).toBe(8)
+    const four = new LocalMultiSession(4, 99)
+    four.start({ players: 4, difficulty: 'normal' }, DEFAULT_ISLAND)
+    expect(four.sim.rules.enemyCap).toBe(6)
   })
 
   it('stepAll mueve a todos los jugadores en el mismo tick y step solo al principal', () => {
