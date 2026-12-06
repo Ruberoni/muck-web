@@ -151,6 +151,22 @@ const NAMED: Record<string, string> = {
   [CLICK]: 'Clic izq.',
   Mouse1: 'Clic central',
   [RIGHT_CLICK]: 'Clic der.',
+  Pad0: 'A',
+  Pad1: 'B',
+  Pad2: 'X',
+  Pad3: 'Y',
+  Pad4: 'LB',
+  Pad5: 'RB',
+  Pad6: 'LT',
+  Pad7: 'RT',
+  Pad8: 'Back',
+  Pad9: 'Start',
+  Pad10: 'Stick izq.',
+  Pad11: 'Stick der.',
+  Pad12: 'D-pad ↑',
+  Pad13: 'D-pad ↓',
+  Pad14: 'D-pad ←',
+  Pad15: 'D-pad →',
 }
 
 /** El nombre legible de un `e.code`: "Espacio", "Mayús izq.", "Clic der.", la letra o el número que sea. */

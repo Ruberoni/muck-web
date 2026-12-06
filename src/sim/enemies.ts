@@ -67,6 +67,13 @@ const contactOf = (type: EnemyType) => PLAYER_RADIUS + ENEMY_DEFS[type].radius
  * que quien solo anda se lo come: se esquiva corriendo o apartándose de lado.
  */
 const STRIKE_SLACK = 0.8
+/**
+ * Cono frontal de un golpe cuerpo a cuerpo: 120° (60° a cada lado), como el barrido de la espada del jugador. El golpe
+ * se lanza hacia donde apuntaba el mob al empezar la animación, así que apartarse de lado durante el aviso lo esquiva.
+ */
+const MELEE_CONE = Math.cos(Math.PI / 3)
+/** Segundos que un mob común se queda quieto tras dar (o fallar) un golpe, antes de volver a moverse o atacar. */
+const MELEE_RECOVER = 0.35
 
 /**
  * `crouch` y `rush`: la embestida. `dazed`: aturdido tras ella. `aim`: preparando un lanzamiento. `throw`: acabando el
@@ -151,6 +158,8 @@ export interface EnemyData {
   wander: number
   /** Segundos hasta que pega el golpe que ha empezado (`EnemyDef.strike`); 0: no está golpeando. */
   strike: number
+  /** Segundos que se queda quieto tras dar (o fallar) un golpe cuerpo a cuerpo. */
+  pause: number
   /** Su apariencia, la de cuando salió (MobLook). */
   look: MobLook
 }
@@ -209,6 +218,7 @@ const copyEnemy = (e: EnemyData): EnemyData => ({
   // Las partidas guardadas antes de que existieran no los llevan.
   wander: e.wander ?? 0,
   strike: e.strike ?? 0,
+  pause: e.pause ?? 0,
   look: e.look ?? 0,
 })
 
@@ -409,6 +419,12 @@ export class Enemies {
       e.attackCooldown = Math.max(0, e.attackCooldown - dt)
       return false
     }
+    // Tras dar (o fallar) un golpe se queda un momento quieto: el hueco para contestar.
+    if (e.pause > 0) {
+      e.pause = Math.max(0, e.pause - dt)
+      e.attackCooldown = Math.max(0, e.attackCooldown - dt)
+      return false
+    }
     if (!prey) {
       e.strike = 0
       e.attackCooldown = Math.max(e.attackCooldown - dt, def.windup)
@@ -421,7 +437,8 @@ export class Enemies {
     const dx = player.x - e.pos.x
     const dz = player.z - e.pos.z
     const dist = Math.hypot(dx, dz)
-    if (dist > 1e-6) e.yaw = Math.atan2(dx, dz)
+    // Mientras golpea (o se recupera) no gira: el golpe va hacia donde apuntaba al empezar la animación.
+    if (dist > 1e-6 && e.strike <= 0) e.yaw = Math.atan2(dx, dz)
     // En la arena el enemigo es un blanco quieto: mira al jugador y solo termina lo que se le fuerza a mano.
     if (this.quiet) {
       if (def.specials) {
@@ -463,18 +480,19 @@ export class Enemies {
 
   /**
    * Cuerpo a cuerpo: al llegar espera `windup` y, cada `attackInterval`, empieza un golpe (`enemySwing`) que pega
-   * `strike` segundos después si el jugador sigue a su alcance. Devuelve si pega en este paso.
+   * `strike` segundos después si el jugador sigue dentro del cono frontal y del alcance. Se queda plantado mientras
+   * golpea: el golpe va hacia donde apuntaba, así que apartarse de lado lo esquiva. Devuelve si pega en este paso.
    */
   private melee(e: EnemyData, def: EnemyDef, prey: EnemyPrey, dx: number, dz: number, dist: number, dt: number): boolean {
     const contact = contactOf(e.type) + (prey.radius ?? 0)
     if (e.strike > 0) {
-      // El intervalo cuenta desde que empezó el golpe.
+      // El intervalo cuenta desde que empezó el golpe; no persigue mientras lo suelta.
       e.attackCooldown -= dt
-      if (!this.quiet) this.approach(e, def, prey, dx, dz, dist, dt)
       e.strike -= dt
       if (e.strike > 1e-9) return false
       e.strike = 0
-      if (dist > contact + def.reach + STRIKE_SLACK) return false
+      e.pause = MELEE_RECOVER
+      if (!this.inMeleeCone(e, prey, contact, def)) return false
       this.emit({ type: 'enemyAttack', id: e.id, target: prey.id })
       return true
     }
@@ -493,8 +511,21 @@ export class Enemies {
       this.emit({ type: 'enemySwing', id: e.id, target: prey.id })
       return false
     }
+    e.pause = MELEE_RECOVER
+    if (!this.inMeleeCone(e, prey, contact, def)) return false
     this.emit({ type: 'enemyAttack', id: e.id, target: prey.id })
     return true
+  }
+
+  /** Si `prey` sigue en el alcance y dentro del cono frontal del mob, usando el yaw que tenía al empezar el golpe. */
+  private inMeleeCone(e: EnemyData, prey: EnemyPrey, contact: number, def: EnemyDef): boolean {
+    const dx = prey.pos.x - e.pos.x
+    const dz = prey.pos.z - e.pos.z
+    const dist = Math.hypot(dx, dz)
+    if (dist > contact + def.reach + STRIKE_SLACK) return false
+    if (dist < 1e-6) return true
+    // forward = (sin(yaw), cos(yaw))
+    return (dx * Math.sin(e.yaw) + dz * Math.cos(e.yaw)) / dist >= MELEE_CONE
   }
 
   /**
@@ -604,6 +635,7 @@ export class Enemies {
       return true
     }
     if (e.strike > 0) return false
+    e.pause = 0
     if (def.strike) {
       e.strike = def.strike
       this.emit({ type: 'enemySwing', id: e.id, target })
@@ -715,11 +747,15 @@ export class Enemies {
     if (keep) this.keepDistance(e, keep, prey, dist, dt)
   }
 
-  /** Se acerca hasta `max` metros y retrocede si tiene al jugador a menos de `flee`, sin dejar de mirarle. */
+  /**
+   * Se acerca hasta `max` metros y ahí se queda, sin dejar de mirar al jugador. Si se acerca, no retrocede: los mobs a
+   * distancia solo se mueven para volver a su alcance cuando el jugador se aleja.
+   */
   private keepDistance(e: EnemyData, def: KeepDef, prey: EnemyPrey, dist: number, dt: number) {
+    if (dist <= def.max || dist <= 1e-6) return
     const { speed } = ENEMY_DEFS[e.type]
-    const away = dist < def.flee ? Math.min(speed * dt, def.flee - dist) : dist > def.max ? -Math.min(speed * dt, dist - def.max) : 0
-    if (away !== 0 && dist > 1e-6) this.move(e, ((e.pos.x - prey.pos.x) / dist) * away, ((e.pos.z - prey.pos.z) / dist) * away)
+    const step = Math.min(speed * dt, dist - def.max)
+    this.move(e, ((prey.pos.x - e.pos.x) / dist) * step, ((prey.pos.z - e.pos.z) / dist) * step)
   }
 
   /** Se mueve (mx, mz) en este paso; en el agua, más despacio (ENEMY_SWIM_FACTOR, hasta ENEMY_SWIM_MAX). */
@@ -877,6 +913,7 @@ export class Enemies {
       retarget: 0,
       wander: 0,
       strike: 0,
+      pause: 0,
       look: isCommon(type) ? this.look : 0,
     }
     this.list.push(e)
@@ -928,6 +965,7 @@ export class Enemies {
     // Un golpe que lo aturde le interrumpe el suyo, que vuelve a intentar tras su espera.
     e.attackCooldown = e.strike > 0 ? def.windup : Math.max(e.attackCooldown, def.windup)
     e.strike = 0
+    e.pause = 0
     this.emit({ type: 'enemyHit', id: e.id, hp: e.hp, kx: e.knock.x, kz: e.knock.z, by, efficacy })
     return false
   }

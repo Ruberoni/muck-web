@@ -1,4 +1,6 @@
 import { saveSettings } from '../../game/settings'
+import { ACTION_LABELS, bindingLabel, rebind } from '../../game/bindings'
+import { DEFAULT_PAD_BINDINGS, PAD, PAD_ACTIONS, type PadAction } from '../../game/gamepad'
 import { DIFFICULTIES, DIFFICULTY_DEFS, type Difficulty } from '../../sim/match'
 import { createSettingsPanel } from '../settings'
 import { allFailed, loadFraction } from '../../game/loadTracker'
@@ -140,6 +142,8 @@ let localNicks = loadLocalNicks()
 /** Mando asignado a cada jugador; en P1, null significa teclado y ratón. */
 let localDevices: (number | null)[] = [null, null, null, null]
 let localReady = [true, true, true, true]
+/** Jugador cuyos controles de mando se están viendo en la sub-pantalla. */
+let localPadTab = 0
 /** Mientras sea true, P1 usa mando si hay uno para cada jugador; al elegir dispositivo a mano, se respeta. */
 let localPrimaryAuto = true
 
@@ -224,74 +228,33 @@ export function installCoreScreens(menu: MenuScreens) {
     const root = panel()
     backButton(root, menu)
     make('h1', 'menu-title', root).textContent = 'Sala local'
-    make('p', 'menu-text', root).textContent = 'Sin red: todos en este navegador. Jugador 1 puede usar teclado y ratón o un mando; los demás, su mando. Si hay cuatro mandos, los cuatro pueden jugar con mando.'
+    make('p', 'menu-text', root).textContent =
+      'Sin red: todos en este navegador. Jugador 1 puede usar teclado y ratón o un mando; los demás, su mando. Los mandos funcionan por USB o Bluetooth (lo que importa es que el navegador los detecte). Si el navegador no los ve, pulsa un botón en cada uno y usa "Actualizar mandos".'
+
     const counts = make('div', 'menu-row', root)
-    for (const count of [2, 3, 4]) {
-      button(counts, `${count} jugadores`, count === localPlayers ? 'small primary' : 'small', () => {
+    const countButtons = [2, 3, 4].map((count) => {
+      const b = button(counts, `${count} jugadores`, 'small', () => {
         localPlayers = count
         for (let i = 0; i < count; i++) localReady[i] = true
         assignLocalPads()
-        menu.refresh()
+        render()
       })
-    }
+      b.dataset.localCount = String(count)
+      return b
+    })
 
     const list = make('div', 'menu-local-players', root)
-    for (let i = 0; i < localPlayers; i++) {
-      const row = make('div', 'menu-local-row', list)
-      make('span', 'menu-local-tag', row).textContent = `P${i + 1}`
-      const name = make('input', 'menu-local-name', row)
-      name.type = 'text'
-      name.maxLength = 12
-      name.value = localNicks[i]!
-      name.spellcheck = false
-      name.setAttribute('aria-label', `Nick del jugador ${i + 1}`)
-      name.addEventListener('input', () => {
-        localNicks[i] = name.value.slice(0, 12)
-      })
-
-      const select = make('select', 'menu-local-device', row)
-      const none = make('option', '', select)
-      none.value = ''
-      none.textContent = i === 0 ? 'Teclado + ratón' : '— sin mando —'
-      const pads = connectedPadList()
-      for (const pad of pads) {
-        const option = make('option', '', select)
-        option.value = String(pad.index)
-        option.textContent = `Mando ${pad.index + 1} · ${pad.id.slice(0, 18)}`
-      }
-      const current = localDevices[i]
-      if (current !== null && !pads.some((pad) => pad.index === current)) {
-        const option = make('option', '', select)
-        option.value = String(current)
-        option.textContent = `Mando ${current + 1} (desconectado)`
-      }
-      select.value = current === null ? '' : String(current)
-      select.setAttribute('aria-label', i === 0 ? 'Dispositivo del jugador 1' : `Mando del jugador ${i + 1}`)
-      select.addEventListener('change', () => {
-        localPrimaryAuto = false
-        localDevices[i] = select.value === '' ? null : Number(select.value)
-        // El mismo mando no puede estar en dos jugadores: se libera el otro.
-        for (let other = 0; other < localPlayers; other++) if (other !== i && localDevices[other] === localDevices[i]) localDevices[other] = null
-        assignLocalPads()
-        menu.refresh()
-      })
-
-      const ready = button(row, localReady[i] ? 'Listo' : 'No listo', localReady[i] ? 'small primary' : 'small', () => {
-        localReady[i] = !localReady[i]
-        menu.refresh()
-      })
-      ready.setAttribute('aria-pressed', String(localReady[i]))
-    }
-
-    const problems = localProblems()
-    const status = make('p', problems.length ? 'menu-status error' : 'menu-status', root)
-    status.textContent = problems.length ? problems.join(' · ') : 'Todo listo. Pulsa Empezar.'
-    if (!connectedPadList().length) {
-      make('p', 'menu-status', root).textContent = 'Si el navegador no ve los mandos, pulsa un botón en cada uno y luego "Actualizar mandos".'
-    }
-    button(make('div', 'menu-row', root), 'Actualizar mandos', 'small', () => {
+    const status = make('p', 'menu-status', root)
+    status.setAttribute('role', 'status')
+    const hint = make('p', 'menu-status', root)
+    const devicesRow = make('div', 'menu-row', root)
+    button(devicesRow, 'Actualizar mandos', 'small', () => {
       assignLocalPads()
-      menu.refresh()
+      render()
+    })
+    button(devicesRow, 'Controles de mando', 'small', () => {
+      localPadTab = 0
+      menu.push('pad-controls')
     })
 
     const foot = make('div', 'menu-foot menu-stack', root)
@@ -303,8 +266,240 @@ export function installCoreScreens(menu: MenuScreens) {
       game.startLocal(localPlayers, localNicks.slice(0, localPlayers), localDevices.slice(0, localPlayers))
       void game.play()
     })
-    start.disabled = problems.length > 0
-    return { root }
+    start.dataset.primary = ''
+
+    const render = () => {
+      // Preserva el foco (al repintar la lista se recrean los inputs).
+      const active = root.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null
+      const focusKey = active?.dataset.focusKey ?? null
+      const selectionStart = active instanceof HTMLInputElement ? active.selectionStart : null
+      const selectionEnd = active instanceof HTMLInputElement ? active.selectionEnd : null
+
+      for (const b of countButtons) {
+        const on = Number(b.dataset.localCount) === localPlayers
+        b.className = on ? 'btn small primary' : 'btn small'
+        b.setAttribute('aria-pressed', String(on))
+      }
+
+      list.replaceChildren()
+      const pads = connectedPadList()
+      for (let i = 0; i < localPlayers; i++) {
+        const row = make('div', 'menu-local-row', list)
+        make('span', 'menu-local-tag', row).textContent = `P${i + 1}`
+        const name = make('input', 'menu-local-name', row)
+        name.type = 'text'
+        name.maxLength = 12
+        name.value = localNicks[i]!
+        name.spellcheck = false
+        name.setAttribute('aria-label', `Nick del jugador ${i + 1}`)
+        name.dataset.focusKey = `name-${i}`
+        name.addEventListener('input', () => {
+          localNicks[i] = name.value.slice(0, 12)
+          // No repinta: escribir no debe mover el foco ni reconstruir la lista.
+        })
+
+        const select = make('select', 'menu-local-device', row)
+        const none = make('option', '', select)
+        none.value = ''
+        none.textContent = i === 0 ? 'Teclado + ratón' : '— sin mando —'
+        for (const pad of pads) {
+          const option = make('option', '', select)
+          option.value = String(pad.index)
+          option.textContent = `Mando ${pad.index + 1} · ${pad.id.slice(0, 18)}`
+        }
+        const current = localDevices[i]
+        if (current !== null && !pads.some((pad) => pad.index === current)) {
+          const option = make('option', '', select)
+          option.value = String(current)
+          option.textContent = `Mando ${current + 1} (desconectado)`
+        }
+        select.value = current === null ? '' : String(current)
+        select.setAttribute('aria-label', i === 0 ? 'Dispositivo del jugador 1' : `Mando del jugador ${i + 1}`)
+        select.dataset.focusKey = `pad-${i}`
+        select.addEventListener('change', () => {
+          localPrimaryAuto = false
+          localDevices[i] = select.value === '' ? null : Number(select.value)
+          // El mismo mando no puede estar en dos jugadores: se libera el otro.
+          for (let other = 0; other < localPlayers; other++) {
+            if (other !== i && localDevices[other] === localDevices[i]) localDevices[other] = null
+          }
+          assignLocalPads()
+          render()
+        })
+
+        const ready = button(row, localReady[i] ? 'Listo' : 'No listo', localReady[i] ? 'small primary' : 'small', () => {
+          localReady[i] = !localReady[i]
+          render()
+        })
+        ready.setAttribute('aria-pressed', String(localReady[i]))
+        ready.dataset.focusKey = `ready-${i}`
+      }
+
+      const problems = localProblems()
+      status.className = problems.length ? 'menu-status error' : 'menu-status'
+      status.textContent = problems.length ? problems.join(' · ') : 'Todo listo. Pulsa Empezar.'
+      hint.hidden = pads.length > 0
+      hint.textContent = 'No se detectan mandos. Funcionan por USB o Bluetooth, pero el navegador suele mostrarlos solo después de pulsar un botón en cada uno; luego pulsa "Actualizar mandos".'
+      start.disabled = problems.length > 0
+
+      if (focusKey) {
+        const next = root.querySelector<HTMLElement>(`[data-focus-key="${focusKey}"]`)
+        if (next) {
+          next.focus({ preventScroll: true })
+          if (next instanceof HTMLInputElement && selectionStart !== null && selectionEnd !== null) {
+            next.setSelectionRange(selectionStart, selectionEnd)
+          }
+        }
+      }
+    }
+
+    render()
+    // Mientras la sala local está abierta, detectar mandos conectados/desconectados.
+    const onPads = () => {
+      assignLocalPads()
+      render()
+    }
+    window.addEventListener('gamepadconnected', onPads)
+    window.addEventListener('gamepaddisconnected', onPads)
+
+    return { root, update: render, dispose: () => {
+      window.removeEventListener('gamepadconnected', onPads)
+      window.removeEventListener('gamepaddisconnected', onPads)
+    } }
+  })
+
+  // Controles de cada mando. La Gamepad API no avisa de los botones: mientras se espera una asignación se sondea el
+  // mando del jugador (o cualquiera conectado para P1 con teclado) y se toma el primer botón que se pulsa.
+  menu.register('pad-controls', (menu) => {
+    const count = game.localMatch ? game.localPlayerCount : localPlayers
+    if (localPadTab >= count) localPadTab = 0
+    const root = panel()
+    header(root, menu, 'Controles de mando')
+    make('p', 'menu-text', root).textContent =
+      'Elige un jugador y, en cada acción, pulsa el botón de su mando. Back queda reservado para la pausa y las teclas del jugador 1 se cambian en Ajustes → Teclas. En el inventario, A confirma, B cierra y el D-pad mueve el foco.'
+    const tabs = make('div', 'menu-tabs', root)
+    tabs.setAttribute('role', 'tablist')
+    tabs.setAttribute('aria-label', 'Jugador')
+    const keys = make('div', 'keys-grid', root)
+    const status = make('p', 'menu-status', root)
+    status.setAttribute('role', 'status')
+    let timer: number | null = null
+    let waiting: HTMLButtonElement | null = null
+
+    const bindings = () => game.settings.padBindings[localPadTab] ?? DEFAULT_PAD_BINDINGS
+    const assignedPad = () => (game.localMatch ? game.localPadFor(localPadTab) : localDevices[localPadTab])
+    const readPad = (index: number | null) => {
+      const pads = navigator.getGamepads?.() ?? []
+      const pad = index === null ? pads.find((candidate) => candidate?.connected) : pads[index]
+      if (!pad || !pad.connected) return { connected: false, codes: new Set<string>() }
+      const codes = new Set<string>()
+      pad.buttons.forEach((button, i) => {
+        if (i <= 15 && (button.pressed || button.value > 0.5)) codes.add(`Pad${i}`)
+      })
+      return { connected: true, codes }
+    }
+
+    const stopListening = () => {
+      if (timer !== null) window.clearInterval(timer)
+      timer = null
+      if (waiting) {
+        const action = waiting.dataset.padAction as PadAction | undefined
+        waiting.classList.remove('waiting')
+        if (action) waiting.textContent = bindingLabel(bindings()[action])
+      }
+      waiting = null
+    }
+
+    const note = () => {
+      const pad = assignedPad()
+      status.className = 'menu-status'
+      if (pad !== null) status.textContent = `Jugador ${localPadTab + 1}: mando ${pad + 1}. Pulsa "Pulsa un botón…" y después el botón que quieras.`
+      else if (localPadTab === 0) status.textContent = 'Jugador 1 juega con teclado y ratón; esto configura su mando por si usa uno.'
+      else status.textContent = `Jugador ${localPadTab + 1}: conéctale un mando y pulsa un botón para que el navegador lo detecte.`
+    }
+
+    const listen = (action: PadAction, button: HTMLButtonElement) => {
+      stopListening()
+      const pad = assignedPad()
+      let previous = readPad(pad).codes
+      waiting = button
+      button.classList.add('waiting')
+      button.textContent = 'Pulsa un botón…'
+      status.className = 'menu-status'
+      status.textContent = pad === null ? 'Pulsa un botón en cualquier mando conectado.' : `Pulsa un botón del mando ${pad + 1}.`
+      timer = window.setInterval(() => {
+        const { connected, codes } = readPad(pad)
+        if (!connected) {
+          status.className = 'menu-status error'
+          status.textContent = pad === null ? 'No hay ningún mando conectado.' : `El mando ${pad + 1} no está conectado.`
+          previous = codes
+          return
+        }
+        for (const code of codes) {
+          if (previous.has(code) || code === PAD.pause) continue
+          game.settings.padBindings[localPadTab] = rebind(bindings(), action, code)
+          saveSettings(game.settings)
+          game.applyBindings()
+          const label = ACTION_LABELS[action]
+          stopListening()
+          status.className = 'menu-status'
+          status.textContent = `${label}: ${bindingLabel(bindings()[action])}`
+          return
+        }
+        previous = codes
+      }, 40)
+    }
+
+    const renderRows = () => {
+      keys.replaceChildren()
+      for (const action of PAD_ACTIONS) {
+        const row = make('div', 'setting keys', keys)
+        make('span', 'name', row).textContent = ACTION_LABELS[action]
+        const button = make('button', 'keybind', row)
+        button.type = 'button'
+        button.dataset.padAction = action
+        button.textContent = bindingLabel(bindings()[action])
+        button.title = 'Clic y pulsa un botón del mando'
+        button.addEventListener('click', () => listen(action, button))
+      }
+    }
+
+    const renderTabs = () => {
+      tabs.replaceChildren()
+      for (let i = 0; i < count; i++) {
+        const tab = make('button', 'menu-tab', tabs)
+        tab.type = 'button'
+        tab.textContent = `P${i + 1}`
+        tab.setAttribute('role', 'tab')
+        tab.setAttribute('aria-selected', String(i === localPadTab))
+        tab.setAttribute('aria-label', `Controles del jugador ${i + 1}`)
+        tab.addEventListener('click', () => select(i))
+      }
+    }
+
+    const select = (index: number) => {
+      if (index === localPadTab) return
+      stopListening()
+      localPadTab = index
+      renderTabs()
+      renderRows()
+      note()
+    }
+
+    const reset = button(root, 'Restaurar este mando', 'small', () => {
+      stopListening()
+      game.settings.padBindings[localPadTab] = { ...DEFAULT_PAD_BINDINGS }
+      saveSettings(game.settings)
+      game.applyBindings()
+      renderRows()
+      note()
+    })
+    reset.dataset.padReset = ''
+
+    renderTabs()
+    renderRows()
+    note()
+    return { root, size: 'wide', dispose: stopListening }
   })
 
   menu.register('solo-difficulty', (menu) => {
@@ -330,6 +525,12 @@ export function installCoreScreens(menu: MenuScreens) {
     const actions = make('div', 'menu-stack', root)
     button(actions, 'Continuar', 'primary', () => void game.play())
     subScreenButtons(actions, menu, 'small')
+    if (game.localMatch) {
+      button(actions, 'Controles de mando', 'small', () => {
+        localPadTab = 0
+        menu.push('pad-controls')
+      })
+    }
     const surrender = button(actions, 'Rendirse', 'danger', () => {
       menu.voted = game.net !== null
       game.surrender()
@@ -420,15 +621,17 @@ export function installCoreScreens(menu: MenuScreens) {
     return { root, update }
   })
 
-  // Fin en solitario: "Jugar otra vez" reinicia la isla con la misma dificultad.
+  // Fin en solitario: "Jugar otra vez" reinicia la isla con la misma dificultad. En local repite la misma partida
+  // (mismos jugadores y mandos) y "Menú principal" cierra las vistas extra para recuperar toda la pantalla.
   const endButtons = (parent: HTMLElement) => {
     const actions = make('div', 'menu-stack', parent)
     button(actions, 'Jugar otra vez', 'primary', () => {
-      game.restart()
+      if (game.localMatch) game.replayLocal()
+      else game.restart()
       void game.play()
     })
     button(actions, 'Menú principal', '', () => {
-      game.restart()
+      game.quitToMenu()
       menu.go(null)
     })
   }

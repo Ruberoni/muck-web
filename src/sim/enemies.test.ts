@@ -212,8 +212,18 @@ describe('enemigos nocturnos', () => {
     const e = enemies.spawnAt(player.x + CONTACT + 0.1, player.z)
     run(GOBLIN.windup + 0.05)
     expect(e.strike).toBeGreaterThan(0)
-    // Lo que se aleja corriendo mientras el trasgo, que le sigue, prepara el golpe.
+    // Lo que se aleja corriendo mientras el trasgo, que se queda plantado, prepara el golpe.
     player.x -= 6
+    expect(run(GOBLIN.strike!)).toBe(0)
+  })
+
+  it('el golpe va hacia donde apuntaba: apartarse de lado sin salir del alcance también lo esquiva', () => {
+    const e = enemies.spawnAt(player.x + CONTACT + 0.1, player.z)
+    run(GOBLIN.windup + 0.05)
+    expect(e.strike).toBeGreaterThan(0)
+    // A un lado y cerca: sigue dentro del alcance, pero fuera del cono frontal de 120°.
+    player = { x: e.pos.x - 0.5, z: e.pos.z + 1.2 }
+    expect(Math.hypot(player.x - e.pos.x, player.z - e.pos.z)).toBeLessThan(CONTACT + GOBLIN.reach)
     expect(run(GOBLIN.strike!)).toBe(0)
   })
 
@@ -616,13 +626,13 @@ describe('jefes', () => {
       expect(boss.pos).toEqual({ x, z })
     })
 
-    it('si te acercas retrocede, sin dejar de mirarte, y se le alcanza corriendo', () => {
+    it('si te acercas se queda donde está, sin dejar de mirarte, y se le alcanza corriendo', () => {
       const boss = facing(4)
       holdFire(boss)
       run(1)
       expect(boss.yaw).toBeCloseTo(-Math.PI / 2, 6)
       run(60 * 2)
-      expect(dist(boss, player)).toBeCloseTo(KEEP.flee, 3)
+      expect(dist(boss, player)).toBeCloseTo(4, 3)
       expect(THROWER.speed).toBeLessThan(WALK_SPEED)
     })
 
@@ -997,7 +1007,7 @@ describe('trasgo lancero', () => {
   }
   const at = (distance: number) => enemies.spawnAt(player.x + distance, player.z, 'spearGoblin')
 
-  it('se queda a 8–14 m: se acerca hasta 14 y retrocede si llegas a menos de 8', () => {
+  it('se queda a 14 m como mucho: se acerca si estás lejos y no retrocede si te acercas', () => {
     const far = at(30)
     far.charge.cooldown = 1e9
     run(60 * 6)
@@ -1006,7 +1016,7 @@ describe('trasgo lancero', () => {
     const near = at(4)
     near.charge.cooldown = 1e9
     run(60 * 3)
-    expect(dist(near, player)).toBeCloseTo(KEEP.flee, 3)
+    expect(dist(near, player)).toBeCloseTo(4, 3)
   })
 
   it('apunta 0,62 s, suelta la lanza, queda quieto acabando el lanzamiento y no repite hasta 4–5 s después', () => {

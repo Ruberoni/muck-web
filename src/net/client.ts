@@ -764,6 +764,7 @@ function mirrorEnemy(id: number, type: EnemyType): EnemyData {
     // El espejo no decide a quién persigue ni vaga: solo se dibuja y se apunta.
     wander: 0,
     strike: 0,
+    pause: 0,
     look: 0,
   }
 }

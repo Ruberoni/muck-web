@@ -513,17 +513,20 @@ describe('Simulation con varios jugadores', () => {
     a.slot(3).player.hunger = 40
     const tree = a.world.props.find((p) => p.kind === 'tree')!
     const look = aimAt(a, 1, tree)
+    const SPLIT = 500
 
     const script = (sim: Simulation, t: number): Record<PlayerId, Command> => {
       if (t === 120) sim.setPhase(NIGHT)
       if (t === 300) sim.setConnection(0, 'gone')
+      if (t === 600) sim.enemies.spawnAt(sim.slot(2).player.pos.x + 1.5, sim.slot(2).player.pos.z)
       if (t === 700) sim.setConnection(0, 'present')
       const campfire = sim.slot(2).inventory.slots.indexOf('campfire')
       return {
         0: { buttons: Btn.Fwd | Btn.Sprint, yaw: t * 0.02 },
         1: t < 100 ? { ...look, buttons: Btn.Attack } : { buttons: Btn.Fwd | (t % 60 < 20 ? Btn.Attack : 0), yaw: -t * 0.015 },
         2: {
-          buttons: t > 200 ? Btn.Fwd | (t % 90 === 0 ? Btn.Jump : 0) : 0,
+          // Tras el corte se queda quieto: con el golpe direccional hace falta un blanco que no se aparte.
+          buttons: t > SPLIT ? 0 : t > 200 ? Btn.Fwd | (t % 90 === 0 ? Btn.Jump : 0) : 0,
           yaw: -1 + t * 0.01,
           actions:
             t === 50 ? [{ kind: 'craft', recipe: 'campfire' }]
@@ -537,7 +540,6 @@ describe('Simulation con varios jugadores', () => {
       }
     }
 
-    const SPLIT = 500
     for (let t = 1; t <= SPLIT; t++) stepAll(a, script(a, t))
     expect(tree.alive).toBe(false)
     expect(a.structures.list).toHaveLength(1)

@@ -1,4 +1,5 @@
 import { DEFAULT_BINDINGS, sanitizeBindings, type Bindings } from './bindings'
+import { DEFAULT_PAD_BINDINGS, PAD_CONFIGS, sanitizePadBindingsList } from './gamepad'
 
 export interface Settings {
   /** Multiplicador sobre MOUSE_SENSITIVITY. */
@@ -19,6 +20,8 @@ export interface Settings {
   antialias: boolean
   /** Teclas de cada acción del núcleo; se reasignan desde el panel de ajustes (`bindings.ts`). */
   bindings: Bindings
+  /** Botones de cada acción en el mando, uno por jugador local (P1–P4). */
+  padBindings: Bindings[]
 }
 
 /** Los ajustes de un deslizador; el resto son el interruptor y las teclas. */
@@ -36,6 +39,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   mapRadius: 75,
   antialias: true,
   bindings: { ...DEFAULT_BINDINGS },
+  padBindings: Array.from({ length: PAD_CONFIGS }, () => ({ ...DEFAULT_PAD_BINDINGS })),
 }
 
 export const SETTING_RANGES: Record<NumericSetting, { min: number; max: number; step: number }> = {
@@ -53,7 +57,11 @@ export const SETTINGS_KEY = 'muck-web:settings'
  */
 export function sanitizeSettings(raw: unknown): Settings {
   const src = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
-  const out: Settings = { ...DEFAULT_SETTINGS, bindings: sanitizeBindings(src.bindings) }
+  const out: Settings = {
+    ...DEFAULT_SETTINGS,
+    bindings: sanitizeBindings(src.bindings),
+    padBindings: sanitizePadBindingsList(src.padBindings),
+  }
   for (const key of NUMERIC_SETTINGS) {
     const value = src[key]
     if (typeof value !== 'number' || !Number.isFinite(value)) continue

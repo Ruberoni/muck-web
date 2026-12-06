@@ -401,3 +401,37 @@ describe('los ataques del Guardián castigan como los de los otros jefes', () =>
     }
   })
 })
+
+describe('los ataques del Coloso castigan como los de los otros jefes', () => {
+  /** La vida que le queda a un jugador quieto tras `attack`, con la armadura `armor` (o sin ella). */
+  const left = (attack: SpecialId, distance: number, armor: 'iron' | 'mithril' | null) => {
+    const sim = new Simulation(1)
+    sim.addPlayer(0)
+    const { player, inventory } = sim.slot(0)
+    if (armor) Object.assign(inventory.equipped, { head: `${armor}_helmet`, chest: `${armor}_chestplate`, legs: `${armor}_leggings`, feet: `${armor}_boots` })
+    const boss = sim.enemies.spawnAt(player.pos.x + distance, player.pos.z, 'colossus')
+    boss.special.gap = 1e9
+    expect(sim.enemies.forceSpecial(boss.id, attack)).toBe(true)
+    // Hasta que pega: el jugador no se mueve.
+    for (let i = 0; i < ticks(5); i++) {
+      if (sim.step(new Map()).some((e) => e.type === 'playerHurt' && e.id === 0)) break
+    }
+    return player.health
+  }
+
+  it('el haz de luz mata sin armadura, deja a duras penas con hierro y casi muerto con mithril', () => {
+    expect(left('lightBeam', 10, null)).toBe(0)
+    const iron = left('lightBeam', 10, 'iron')
+    expect(iron).toBeGreaterThan(0)
+    expect(iron).toBeLessThan(10)
+    const mithril = left('lightBeam', 10, 'mithril')
+    expect(mithril).toBeGreaterThan(15)
+    expect(mithril).toBeLessThan(35)
+  })
+
+  it('el pulso también quita mucha vida con la mejor armadura', () => {
+    const mithril = left('pulse', 2.5, 'mithril')
+    expect(mithril).toBeGreaterThan(30)
+    expect(mithril).toBeLessThan(60)
+  })
+})

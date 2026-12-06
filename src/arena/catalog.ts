@@ -50,9 +50,9 @@ export const ARENAS: readonly ArenaDef[] = [
     type: 'spearGoblin',
     name: 'Trasgo lancero',
     distance: 10,
-    keep: { flee: 8, max: 14 },
+    keep: { max: 14 },
     attacks: [{ code: 'KeyJ', label: 'Lanzar la lanza' }],
-    note: 'Se queda a 8–14 m. J le hace apuntar y soltar la lanza.',
+    note: 'Se queda a 14 m como mucho; si te acercas, no retrocede. J le hace apuntar y soltar la lanza.',
   },
   {
     id: 'golem',
@@ -83,7 +83,7 @@ export const ARENAS: readonly ArenaDef[] = [
     type: 'giant',
     name: 'Trasgo gigante',
     distance: 10.5,
-    keep: { flee: 9.5, max: 10.5 },
+    keep: { max: 10.5 },
     attacks: [
       { code: 'KeyJ', label: 'Pisotón', special: 'stomp' },
       { code: 'KeyK', label: 'Embestida', special: 'charge' },
@@ -109,7 +109,7 @@ export const ARENAS: readonly ArenaDef[] = [
     type: 'guardian',
     name: 'Guardián del meteorito',
     distance: 8,
-    keep: { flee: 7.5, max: 8.5 },
+    keep: { max: 8.5 },
     attacks: [
       { code: 'KeyJ', label: 'Tajo de lava', special: 'lavaSlash' },
       { code: 'KeyK', label: 'Anillo de fuego', special: 'fireRing' },

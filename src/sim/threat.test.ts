@@ -25,22 +25,23 @@ function ring(threat: Threat, trait: MobTrait) {
 describe('la amenaza', () => {
   it('el ejemplo del trasgo, noche a noche', () => {
     const threat = new Threat()
-    expect(goblin(threat, 1)).toEqual({ hp: 70, damage: 10, speed: 5 })
-    expect(goblin(threat, 5)).toEqual({ hp: 84, damage: 10, speed: 5 })
+    expect(goblin(threat, 1)).toEqual({ hp: 70, damage: 14, speed: 5 })
+    expect(goblin(threat, 5)).toEqual({ hp: 84, damage: 14, speed: 5 })
 
     threat.fall(() => 0)
-    expect(goblin(threat, 6)).toMatchObject({ hp: 126, damage: 13 })
+    expect(goblin(threat, 6)).toMatchObject({ hp: 126 })
+    expect(goblin(threat, 6).damage).toBeCloseTo(18.2, 6)
     expect(goblin(threat, 6).speed).toBeCloseTo(5.75, 6)
 
     for (let i = 0; i < 3; i++) ring(threat, 'strong')
     expect(goblin(threat, 9).hp).toBe(192)
-    expect(goblin(threat, 9).damage).toBeCloseTo(17.3, 1)
+    expect(goblin(threat, 9).damage).toBeCloseTo(24.2, 1)
     for (let i = 0; i < 3; i++) ring(threat, 'fast')
     expect(goblin(threat, 12).speed).toBeCloseTo(7.24, 2)
 
     threat.awaken()
     expect(goblin(threat, 12).hp).toBe(287)
-    expect(goblin(threat, 12).damage).toBeCloseTo(22.5, 1)
+    expect(goblin(threat, 12).damage).toBeCloseTo(31.5, 1)
     expect(goblin(threat, 12).speed).toBeCloseTo(7.97, 2)
   })
 
@@ -129,7 +130,8 @@ describe('los mobs con la amenaza', () => {
       }
     }
     expect(total / hits).toBe(GOBLIN.damage * 3)
-    expect(hits).toBeGreaterThanOrEqual(Math.floor(3 / (GOBLIN.attackInterval * 0.5)))
+    // El golpe deja al mob quieto un momento (`MELEE_RECOVER`), así que en 3 s entran 4, no 5.
+    expect(hits).toBeGreaterThanOrEqual(4)
   })
 })
 

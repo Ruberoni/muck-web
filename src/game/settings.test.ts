@@ -28,6 +28,17 @@ describe('ajustes', () => {
     expect(loadSettings(storage).bindings).toMatchObject({ jump: 'KeyK', sprint: '' })
   })
 
+  it('los controles de cada mando se guardan por jugador', () => {
+    const storage = memory()
+    const padBindings = DEFAULT_SETTINGS.padBindings.map((bindings) => ({ ...bindings }))
+    padBindings[1] = { ...padBindings[1]!, jump: 'Pad1' }
+    saveSettings({ ...DEFAULT_SETTINGS, padBindings }, storage)
+    const loaded = loadSettings(storage).padBindings
+    expect(loaded).toHaveLength(4)
+    expect(loaded[1]!.jump).toBe('Pad1')
+    expect(loaded[0]!.jump).toBe(DEFAULT_SETTINGS.padBindings[0]!.jump)
+  })
+
   it('el zoom del minimapa se recorta a su rango', () => {
     const { min, max } = SETTING_RANGES.mapRadius
     expect(sanitizeSettings({ mapRadius: 1 }).mapRadius).toBe(min)

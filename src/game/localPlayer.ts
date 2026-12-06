@@ -15,6 +15,7 @@ import { Hud } from '../ui/hud'
 import { usableNear } from '../sim/builds'
 import { Handheld } from './handheld'
 import { GamepadInput } from './gamepad'
+import type { Bindings } from './bindings'
 import type { ViewRect } from './splitLayout'
 
 /**
@@ -45,6 +46,7 @@ export class LocalPlayerView {
     gamepadIndex: number,
     fov: number,
     name = '',
+    bindings?: Bindings,
   ) {
     this.camera = new THREE.PerspectiveCamera(fov, 1, 0.1, 600)
     this.camera.rotation.order = 'YXZ'
@@ -59,7 +61,7 @@ export class LocalPlayerView {
     // Esta pantalla la maneja el mando: no debe escuchar el teclado del jugador 1.
     this.hud.inventory.keyboard = false
     this.handheld = new Handheld(1)
-    this.input = new GamepadInput(gamepadIndex)
+    this.input = new GamepadInput(gamepadIndex, bindings)
     slot.inventory.onChange(() => {
       if (this.alive) this.hud.setInventory(slot.inventory)
     })
@@ -86,6 +88,11 @@ export class LocalPlayerView {
   closeInventory() {
     this.state = 'playing'
     this.hud.inventory.setOpen(false)
+  }
+
+  /** Cambia los botones de este jugador sin rehacer su vista (al editar sus controles con la partida en pausa). */
+  setBindings(bindings: Bindings) {
+    this.input.bindings = bindings
   }
 
   /** Coloca su HUD y su cámara en el rectángulo que le toca. */

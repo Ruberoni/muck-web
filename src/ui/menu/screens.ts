@@ -5,7 +5,7 @@ import type { MatchEnd } from '../../sim/match'
 export type Screen = 'home' | 'invite' | 'join' | 'solo-difficulty' | 'local' | 'room' | 'countdown' | 'pause' | 'dead' | 'results' | 'loading'
 
 /** Las que se abren encima de otra y vuelven a ella (con "Volver" o Esc). */
-export type SubScreen = 'controls' | 'settings' | 'difficulty-room'
+export type SubScreen = 'controls' | 'settings' | 'pad-controls' | 'difficulty-room'
 
 /** Las que se eligen desde el inicio (y vuelven a él con "Volver" o Esc). */
 export type Choice = 'join' | 'solo-difficulty' | 'local'

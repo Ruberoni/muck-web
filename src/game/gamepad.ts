@@ -1,5 +1,5 @@
 import type { PlayerInput } from '../sim/player'
-import { anyOf, type Bindings } from './bindings'
+import { anyOf, BINDABLE_ACTIONS, binds, codesOf, type BindableAction, type Bindings } from './bindings'
 
 /** Códigos de pulsación del mando: `Pad0` es A, `Pad1` B… Igual que las teclas, se pueden asignar. */
 export const PAD = {
@@ -20,11 +20,20 @@ export const PAD = {
 } as const
 
 /**
+ * Las acciones que se pueden reasignar en un mando. El movimiento va por los ejes y la mirada por el stick derecho,
+ * así que no son botones; los menús y el inventario conservan sus botones fijos (A/B en el inventario, D-pad para
+ * moverse por él) porque se usan a la vez que se navega por una pantalla.
+ */
+export const PAD_ACTIONS = ['jump', 'sprint', 'attack', 'use', 'eat', 'inventory', 'drop'] as const satisfies readonly BindableAction[]
+
+export type PadAction = (typeof PAD_ACTIONS)[number]
+
+/**
  * Las acciones de un mando, con los mismos códigos que usa `Input` para las teclas. El movimiento y la mirada van
  * por los ejes y no por estos códigos, pero las acciones de un tick (saltar, usar, golpear, comer, inventario,
  * tirar y cambiar de casilla) sí.
  */
-export const GAMEPAD_BINDINGS: Bindings = {
+export const DEFAULT_PAD_BINDINGS: Bindings = {
   forward: '',
   back: '',
   left: '',
@@ -38,6 +47,38 @@ export const GAMEPAD_BINDINGS: Bindings = {
   inventoryCamera: '',
   recipes: '',
   drop: PAD.dpadDown,
+}
+
+/** Alias histórico: es el mando de siempre, y también el punto de partida de cada jugador. */
+export const GAMEPAD_BINDINGS = DEFAULT_PAD_BINDINGS
+
+/** Cuántos jugadores locales pueden tener su propia configuración de mando. */
+export const PAD_CONFIGS = 4
+
+/**
+ * Asignaciones de mando válidas desde lo guardado. Igual que `sanitizeBindings`, pero solo acepta las acciones que
+ * existen en un mando: las de teclado (recetas, mirar con el inventario…) se quedan sin código. Las que no sean una
+ * cadena vuelven al valor por defecto, y dos botones no pueden quedar en dos acciones a la vez.
+ */
+export function sanitizePadBindings(raw: unknown): Bindings {
+  const src = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
+  const out = {} as Bindings
+  const used = new Set<string>()
+  for (const action of BINDABLE_ACTIONS) {
+    const editable = (PAD_ACTIONS as readonly BindableAction[]).includes(action)
+    const stored = editable && typeof src[action] === 'string' ? (src[action] as string) : DEFAULT_PAD_BINDINGS[action]
+    const codes = codesOf(stored)
+    const free = codes.filter((code) => !used.has(code))
+    for (const code of free) used.add(code)
+    out[action] = free.join('|')
+  }
+  return out
+}
+
+/** Una configuración por jugador (4 como máximo). Lo que falte o esté roto vuelve a los mandos de siempre. */
+export function sanitizePadBindingsList(raw: unknown): Bindings[] {
+  const list = Array.isArray(raw) ? raw : []
+  return Array.from({ length: PAD_CONFIGS }, (_, i) => sanitizePadBindings(list[i]))
 }
 
 /** Zona muerta radial: por debajo no se mueve ni gira; después se reescala para que no salte. */
@@ -66,7 +107,7 @@ export class GamepadInput {
   private taken = new Set<string>()
   private wheel = 0
   private look = { dx: 0, dy: 0 }
-  private move = { forward: false, back: false, left: false, right: false, sprint: false, jump: false }
+  private move = { forward: false, back: false, left: false, right: false }
   connected = false
   /** Índice del mando ahora mismo: puede cambiar si se reconecta en otro hueco. */
   private activeIndex: number
@@ -85,7 +126,7 @@ export class GamepadInput {
 
   constructor(
     readonly index: number,
-    readonly bindings: Bindings = GAMEPAD_BINDINGS,
+    public bindings: Bindings = DEFAULT_PAD_BINDINGS,
   ) {
     this.activeIndex = index
     window.addEventListener('gamepadconnected', this.onGamepad)
@@ -115,22 +156,25 @@ export class GamepadInput {
       this.presses.clear()
       this.wheel = 0
       this.look.dx = this.look.dy = 0
-      this.move = { forward: false, back: false, left: false, right: false, sprint: false, jump: false }
+      this.move = { forward: false, back: false, left: false, right: false }
       return
     }
     this.connected = true
     this.padId = pad.id
 
+    // Los gatillos pueden tener `pressed: false` con recorrido: a partir de medio recorrido ya cuentan como pulsados.
+    const held = (button: GamepadButton) => button.pressed || button.value > 0.5
     const next = new Set<string>()
     pad.buttons.forEach((button, i) => {
-      if (i > 15) return
-      if (!button.pressed) return
+      if (i > 15 || !held(button)) return
       const code = `Pad${i}`
       next.add(code)
-      if (!this.down.has(code)) this.presses.add(code)
-      // LB/RB (y el D-pad izquierda/derecha) cambian de casilla de la hotbar.
-      if ((i === 4 || i === 14) && !this.down.has(code)) this.wheel -= 1
-      if ((i === 5 || i === 15) && !this.down.has(code)) this.wheel += 1
+      if (this.down.has(code)) return
+      this.presses.add(code)
+      // LB/RB (y el D-pad izquierda/derecha) cambian de casilla, salvo que el jugador los haya asignado a otra acción.
+      if (this.isBound(code)) return
+      if (i === 4 || i === 14) this.wheel -= 1
+      if (i === 5 || i === 15) this.wheel += 1
     })
     this.down = next
 
@@ -143,13 +187,16 @@ export class GamepadInput {
       back: y > MOVE_THRESHOLD,
       left: x < -MOVE_THRESHOLD,
       right: x > MOVE_THRESHOLD,
-      // Los gatillos son botones con valor; LT (6) corre.
-      sprint: (pad.buttons[6]?.value ?? 0) > 0.5,
-      jump: pad.buttons[0]?.pressed ?? false,
     }
     // Stick derecho: la mirada se acumula por frame, como el ratón.
     this.look.dx += -lookX * LOOK_SPEED * dt
     this.look.dy += -lookY * PITCH_SPEED * dt
+  }
+
+  /** Si el botón está asignado a alguna acción (LB/RB dejan de cambiar de casilla cuando se usan para otra cosa). */
+  private isBound(code: string): boolean {
+    for (const action of BINDABLE_ACTIONS) if (binds(this.bindings[action], code)) return true
+    return false
   }
 
   state(): PlayerInput {
@@ -158,8 +205,8 @@ export class GamepadInput {
       back: this.move.back,
       left: this.move.left,
       right: this.move.right,
-      sprint: this.move.sprint,
-      jump: this.move.jump,
+      sprint: this.isBindingDown(this.bindings.sprint),
+      jump: this.isBindingDown(this.bindings.jump),
       block: false,
     }
   }
@@ -189,13 +236,13 @@ export class GamepadInput {
     return anyOf(this.down, binding)
   }
 
-  /** El golpe mantenido (X o RT). */
+  /** El golpe mantenido, según la asignación del jugador (por defecto X o RT). */
   get attackHeld() {
-    return this.down.has(PAD.attack) || this.down.has(PAD.altAttack)
+    return this.isBindingDown(this.bindings.attack)
   }
 
-  /** El botón de usar mantenido (B), para abrir estaciones y bloquear. */
+  /** El botón de usar mantenido, para abrir estaciones y bloquear. */
   get useHeld() {
-    return this.down.has(PAD.use)
+    return this.isBindingDown(this.bindings.use)
   }
 }

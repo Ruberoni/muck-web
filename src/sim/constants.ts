@@ -184,9 +184,11 @@ export interface ChargeDef {
 /** Por cuánto se multiplica el daño a un jefe aturdido tras embestir. */
 export const DAZED_DAMAGE = 2
 
-/** Guarda las distancias: se acerca hasta `max` metros y retrocede si tiene al jugador a menos de `flee`. */
+/**
+ * Guarda las distancias: se acerca hasta `max` metros y ahí se queda. Si el jugador se acerca, no retrocede; si se
+ * aleja, lo sigue hasta volver a `max`.
+ */
 export interface KeepDef {
-  flee: number
   max: number
 }
 
@@ -382,7 +384,8 @@ export const SPECIAL_ATTACK_STATS: Readonly<Record<SpecialId, SpecialAttackStats
   burningGround: {
     name: 'Charcos de lava',
     damage: 12,
-    warning: 0.8,
+    // Más aviso: se marcan desde arriba con una columna de calor para que se vean sin mirar al suelo.
+    warning: 1.2,
     radius: 2.2,
     count: 4,
     every: 0.5,
@@ -392,14 +395,14 @@ export const SPECIAL_ATTACK_STATS: Readonly<Record<SpecialId, SpecialAttackStats
   },
   pulse: {
     name: 'Pulso',
-    damage: 25,
+    damage: 85,
     warning: 0.5,
     radius: 4.5,
     note: 'Estallido de 4,5 m a su alrededor si estás pegado.',
   },
   pillars: {
     name: 'Pilares',
-    damage: 20,
+    damage: 60,
     warning: 0.7,
     radius: 1.3,
     count: 6,
@@ -410,7 +413,7 @@ export const SPECIAL_ATTACK_STATS: Readonly<Record<SpecialId, SpecialAttackStats
   },
   shardFan: {
     name: 'Abanico de esquirlas',
-    damage: 12,
+    damage: 35,
     warning: 0.9,
     radius: 0,
     speed: 16,
@@ -421,7 +424,7 @@ export const SPECIAL_ATTACK_STATS: Readonly<Record<SpecialId, SpecialAttackStats
   },
   lightBeam: {
     name: 'Haz de luz',
-    damage: 35,
+    damage: 130,
     warning: 0.8,
     radius: 2.2,
     note: 'Te apunta 2 s, marca donde estás y cae al cabo de 0,8 s.',
@@ -510,7 +513,7 @@ export const ENEMY_DEFS: Record<'goblin' | 'golem' | 'spirit' | 'giant' | 'throw
     radius: 0.55,
     // El modelo mide unos 1,4 sin escalar: escalado, los ojos quedan algo por debajo de los del jugador.
     scale: 1.25,
-    damage: 10,
+    damage: 14,
     gap: 0.35,
     reach: 0.7,
     attackInterval: 1.2,
@@ -533,7 +536,7 @@ export const ENEMY_DEFS: Record<'goblin' | 'golem' | 'spirit' | 'giant' | 'throw
     speed: 3.5,
     radius: 0.8,
     scale: 1.7,
-    damage: 15,
+    damage: 20,
     gap: 0.35,
     reach: 0.8,
     attackInterval: 1.6,
@@ -557,7 +560,7 @@ export const ENEMY_DEFS: Record<'goblin' | 'golem' | 'spirit' | 'giant' | 'throw
     speed: 6,
     radius: 0.5,
     scale: 1.15,
-    damage: 8,
+    damage: 11,
     gap: 0.35,
     reach: 0.7,
     attackInterval: 1,
@@ -631,7 +634,7 @@ export const ENEMY_DEFS: Record<'goblin' | 'golem' | 'spirit' | 'giant' | 'throw
     loot: [{ item: 'mithril_ore', amount: 2 }, { item: 'stone', amount: 6 }, { item: 'boss_trophy', amount: 1 }, { item: 'coin', amount: 10 }],
     cost: 7,
     boss: true,
-    keep: { flee: 8, max: 14 },
+    keep: { max: 14 },
     specials: [
       // Golpe fuerte: si lo tienes pegado, golpea el suelo delante con los dos puños.
       { id: 'smash', min: 0, max: 4, windup: 0.7, cooldown: 4.5, recover: 1.2, look: 'crouch' },
@@ -721,7 +724,7 @@ export const ENEMY_DEFS: Record<'goblin' | 'golem' | 'spirit' | 'giant' | 'throw
     speed: 7.5,
     radius: 0.42,
     scale: 0.72,
-    damage: 4,
+    damage: 6,
     gap: 0.3,
     reach: 0.6,
     attackInterval: 0.9,
@@ -737,7 +740,8 @@ export const ENEMY_DEFS: Record<'goblin' | 'golem' | 'spirit' | 'giant' | 'throw
     cost: 1,
     spawn: { fromNight: 2, biomes: { beach: 0.15, meadow: 0.25, forest: 0.12, mountain: 0.05 } },
   },
-  // Al final, por el cable. Un trasgo de cada SPEAR_GOBLIN_SHARE: se queda a 8–14 m y lanza su lanza cada 4–5 s con
+  // Al final, por el cable. Un trasgo de cada SPEAR_GOBLIN_SHARE: se queda a 14 m como mucho (si te acercas, no
+  // retrocede) y lanza su lanza cada 4–5 s con
   // una animación lenta que avisa (apunta 0,62 s, el `soltar` de Lanzar, y tarda 0,73 s más en acabarla).
   spearGoblin: {
     name: 'Trasgo lancero',
@@ -746,7 +750,7 @@ export const ENEMY_DEFS: Record<'goblin' | 'golem' | 'spirit' | 'giant' | 'throw
     speed: 5,
     radius: 0.55,
     scale: 1.25,
-    damage: 12,
+    damage: 16,
     gap: 0.35,
     reach: 0.7,
     attackInterval: 4,
@@ -759,7 +763,7 @@ export const ENEMY_DEFS: Record<'goblin' | 'golem' | 'spirit' | 'giant' | 'throw
     weakness: {},
     loot: [{ item: 'raw_meat', amount: 1 }, { item: 'coin', amount: 1 }],
     cost: 1,
-    keep: { flee: 8, max: 14 },
+    keep: { max: 14 },
     ranged: { range: 18, height: 1.6, projectile: 'spear', speed: 16, recover: 0.73, jitter: 1 },
   },
 }

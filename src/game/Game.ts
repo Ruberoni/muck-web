@@ -58,7 +58,7 @@ import { CameraShake, strikePunch } from './shake'
 import { Daze } from './daze'
 import { Input } from './input'
 import { harvestable, holdsFood, interactActions, stepActions, type InventoryFocus } from './actions'
-import { anyOf, bindingLabel } from './bindings'
+import { anyOf, bindingLabel, type Bindings } from './bindings'
 import { acceptsKeys, afterLockChange, escapeResumes, inGame, POINTER_LOCK_COOLDOWN_MS, rotatesCamera, showsCrosshair, type GameState } from './states'
 import { loadSettings, saveSettings, SETTING_RANGES, type Settings } from './settings'
 import { interpolate, NO_INPUT, rotatePlayer, type PlayerInput } from '../sim/player'
@@ -211,6 +211,8 @@ export class Game {
   private splitCameras: THREE.PerspectiveCamera[] = []
   /** Jugadores locales extra (P2–P4) de la pantalla dividida; vacío en solo y en red. */
   private localViews: LocalPlayerView[] = []
+  /** Lo elegido al empezar la partida local, para poder repetirla o cerrarla al terminar. */
+  private localSetup: { count: number; names: string[]; pads: (number | null)[] } | null = null
   /** Si el jugador principal también juega con mando (4 mandos), este es su input. */
   private primaryGamepad: GamepadInput | null = null
   private readonly container: HTMLElement
@@ -441,6 +443,7 @@ export class Game {
   setSession(session: Session) {
     if (session === this.session) return
     this.net?.close()
+    this.localSetup = null
     this.disposeLocalViews()
     this.session = session
     this.bindInventory()
@@ -558,13 +561,14 @@ export class Game {
     const session = new LocalMultiSession(count)
     session.start({ players: count, difficulty: 'normal' })
     this.setSession(session)
+    this.localSetup = { count, names: [...names], pads: [...pads] }
     const clean = (index: number) => names[index]?.trim() || `Jugador ${index + 1}`
     this.hud.setName(clean(0))
     // Sin asignación explícita: si hay mandos para todos, P1 también juega con mando; si no, P1 teclado y ratón.
     const connected = Array.from(navigator.getGamepads?.() ?? []).flatMap((pad, index) => (pad?.connected ? [index] : []))
     const primary = pads.length ? pads[0]! : connected.length >= count ? connected[0]! : null
     this.primaryGamepad?.destroy()
-    this.primaryGamepad = primary === null ? null : new GamepadInput(primary)
+    this.primaryGamepad = primary === null ? null : new GamepadInput(primary, this.bindingsForPad(0))
     this.hud.inventory.keyboard = this.primaryGamepad === null
     if (this.primaryGamepad && this.input.locked) document.exitPointerLock()
     const extras = pads.length ? pads.slice(1) : connected.length >= count ? connected.filter((index) => index !== primary) : connected
@@ -573,8 +577,9 @@ export class Game {
       .map((slot, index) => {
         const assigned = extras[index]
         const gamepad = assigned === undefined ? undefined : assigned
-        return new LocalPlayerView(slot, this.container, gamepad ?? -1, this.settings.fov, clean(index + 1))
+        return new LocalPlayerView(slot, this.container, gamepad ?? -1, this.settings.fov, clean(index + 1), this.bindingsForPad(index + 1))
       })
+    this.useKey = bindingLabel((this.primaryGamepad?.bindings ?? this.settings.bindings).use)
     this.snapPlayer = true
     this.acc = 0
     // 3–4 vistas van con calidad de rendimiento: sin sombras y con el LOD de props más cerca. 2 mantiene todo.
@@ -611,11 +616,50 @@ export class Game {
     }
   }
 
+  /** Si se está en una partida local de 2–4 (o en su pantalla final, antes de volver al inicio). */
+  get localMatch(): boolean {
+    return this.localSetup !== null
+  }
+
+  /** Cuántos jugadores tiene la partida local: también al terminar, cuando las vistas ya se han cerrado. */
+  get localPlayerCount(): number {
+    return this.localViews.length ? 1 + this.localViews.length : (this.localSetup?.count ?? 1)
+  }
+
+  /** El índice del mando asignado a un jugador local (null: P1 con teclado y ratón, o sin asignación). */
+  localPadFor(player: number): number | null {
+    return this.localSetup?.pads[player] ?? null
+  }
+
+  /** Vuelve a jugar la misma partida local, con los mismos jugadores y mandos. */
+  replayLocal() {
+    const setup = this.localSetup
+    if (!setup) return this.restart()
+    this.startLocal(setup.count, setup.names, setup.pads)
+  }
+
+  /**
+   * Vuelve al inicio tras una partida local: cierra las vistas extra y deja una sesión de un jugador, para que el
+   * menú recupere toda la pantalla. Sin partida local, solo reinicia (el comportamiento de siempre en solitario).
+   */
+  quitToMenu() {
+    if (!this.localMatch) return this.restart()
+    this.localSetup = null
+    this.setSession(new LocalSession())
+    this.setState('menu')
+  }
+
+  /** Los botones de mando de un jugador local (0–3), con los de siempre si su configuración falta. */
+  private bindingsForPad(player: number): Bindings {
+    return this.settings.padBindings[player] ?? GAMEPAD_BINDINGS
+  }
+
   /** Quita las vistas extra y devuelve el HUD principal a pantalla completa. */
   private disposeLocalViews() {
     this.primaryGamepad?.destroy()
     this.primaryGamepad = null
     this.hud.inventory.keyboard = true
+    this.useKey = bindingLabel(this.settings.bindings.use)
     if (!this.localViews.length) return
     for (const view of this.localViews) view.dispose()
     this.localViews = []
@@ -697,7 +741,9 @@ export class Game {
   applyBindings() {
     this.input.setBindings(this.settings.bindings)
     this.hud.inventory.setBindings(this.settings.bindings)
-    this.useKey = bindingLabel(this.settings.bindings.use)
+    if (this.primaryGamepad) this.primaryGamepad.bindings = this.bindingsForPad(0)
+    for (const view of this.localViews) view.setBindings(this.bindingsForPad(view.slot.id))
+    this.useKey = bindingLabel((this.primaryGamepad?.bindings ?? this.settings.bindings).use)
   }
 
   /** Zoom del minimapa: +1 acerca (cabe menos mundo en el mapa), −1 aleja. Se guarda con los demás ajustes. */
@@ -803,8 +849,12 @@ export class Game {
       this.primaryGamepad.poll(dt)
       const look = this.primaryGamepad.takeLook()
       if (rotatesCamera(this.state, this.inventoryLook)) rotatePlayer(this.look, look.dx, look.dy)
-      // P1 puede volver de la pausa con Back sin tocar el teclado.
-      if (this.state === 'paused' && this.primaryGamepad.takePresses().has(PAD.pause)) void this.play()
+      // P1 puede volver de la pausa con Back sin tocar el teclado. Mientras se editan los controles de mando, ese
+      // botón se consume pero no reanuda: se está usando para el propio panel.
+      if (this.state === 'paused') {
+        const resume = this.primaryGamepad.takePresses().has(PAD.pause)
+        if (resume && this.menu.top !== 'pad-controls') void this.play()
+      }
     }
     // Los mandos se leen una vez por frame: la mirada va a la frecuencia del monitor y los botones al paso fijo.
     for (const view of this.localViews) view.pollInput(dt)
@@ -910,6 +960,7 @@ export class Game {
     const pad = this.primaryGamepad
     const { yaw, pitch } = this.look
     const { inventory, player } = this.slot
+    const bindings = pad ? pad.bindings : this.settings.bindings
     // Solo se mandan los `craft` que la predicción da por buenos, con la posición con la que se aplicarán y las
     // estaciones a algo menos de alcance que en la simulación.
     const sendable = (actions: readonly ActionData[]) => sendableActions(actions, inventory, this.craftWorld, player.pos)
@@ -917,7 +968,7 @@ export class Game {
       if (pad) {
         const presses = pad.takePresses()
         const wheel = pad.takeWheel()
-        if (anyOf(presses, GAMEPAD_BINDINGS.inventory) || presses.has(PAD.use)) this.closeInventory()
+        if (anyOf(presses, bindings.inventory) || anyOf(presses, bindings.use) || presses.has(PAD.use)) this.closeInventory()
         if (presses.has(PAD.dpadDown) || presses.has(PAD.dpadRight) || wheel > 0) this.hud.inventory.focusStep(1)
         if (presses.has(PAD.dpadUp) || presses.has(PAD.dpadLeft) || wheel < 0) this.hud.inventory.focusStep(-1)
         if (presses.has(PAD.jump)) this.hud.inventory.activateFocused()
@@ -928,7 +979,6 @@ export class Game {
       const input = this.inputOverride ? { ...NO_INPUT, ...this.inputOverride } : { ...this.input.state(), sprint: false, block: false }
       return { move: { buttons: inputButtons(input, false, false), yaw, pitch }, actions: sendable(this.queued.splice(0)) }
     }
-    const bindings = pad ? GAMEPAD_BINDINGS : this.settings.bindings
     const input = pad ? pad.state() : this.inputOverride ? { ...NO_INPUT, ...this.inputOverride } : this.input.state()
     const shield = inventory.equipped.shield !== null
     const food = holdsFood(inventory.selectedItem)
@@ -997,18 +1047,18 @@ export class Game {
     const sendable = (actions: readonly ActionData[]) => sendableActions(actions, inventory, this.craftWorld, player.pos)
     const presses = view.input.takePresses()
     const wheel = view.input.takeWheel()
+    const bindings = view.input.bindings
     if (view.state === 'inventory') {
-      if (anyOf(presses, GAMEPAD_BINDINGS.inventory) || presses.has(PAD.use)) view.closeInventory()
+      if (anyOf(presses, bindings.inventory) || anyOf(presses, bindings.use) || presses.has(PAD.use)) view.closeInventory()
       if (presses.has(PAD.dpadDown) || presses.has(PAD.dpadRight) || wheel > 0) view.hud.inventory.focusStep(1)
       if (presses.has(PAD.dpadUp) || presses.has(PAD.dpadLeft) || wheel < 0) view.hud.inventory.focusStep(-1)
       if (presses.has(PAD.jump)) view.hud.inventory.activateFocused()
       return { move: { buttons: 0, yaw, pitch }, actions: sendable(view.queued.splice(0)) }
     }
-    if (anyOf(presses, GAMEPAD_BINDINGS.inventory)) {
+    if (anyOf(presses, bindings.inventory)) {
       view.openInventory()
       return { move: { buttons: 0, yaw, pitch }, actions: [] }
     }
-    const bindings = GAMEPAD_BINDINGS
     const input = view.input.state()
     const pressed = anyOf(presses, bindings.use)
     const held = view.input.useHeld
@@ -1218,10 +1268,13 @@ export class Game {
           break
         }
         case 'enemySpecial': {
-          // El Guardián avisa de lo que prepara con fuego (los demás jefes, con su pose y su sonido).
+          // El Guardián avisa de lo que prepara con fuego y el Coloso con cristales (los demás jefes, con su pose y su sonido).
           const boss = this.sim.enemies.list.find((en) => en.id === e.id)
-          const windup = boss?.type === 'guardian' ? ENEMY_DEFS.guardian.specials?.find((d) => d.id === e.attack)?.windup : undefined
-          if (boss && windup !== undefined) this.attackFx.guardianWindup(boss.pos.x, boss.pos.z, boss.yaw, e.attack, windup)
+          const windup = boss ? ENEMY_DEFS[boss.type].specials?.find((d) => d.id === e.attack)?.windup : undefined
+          if (boss && windup !== undefined) {
+            if (boss.type === 'guardian') this.attackFx.guardianWindup(boss.pos.x, boss.pos.z, boss.yaw, e.attack, windup)
+            else if (boss.type === 'colossus') this.attackFx.colossusWindup(boss.pos.x, boss.pos.z, boss.yaw, e.attack, windup)
+          }
           break
         }
         case 'planeCrashed':
@@ -1260,6 +1313,8 @@ export class Game {
           if (look === 'fire' && !ring) this.attackFx.lavaSlash(x, z, this.nearestEnemy('guardian', x, z))
           if (look === 'lava') this.attackFx.lavaPool(x, z, e.hazard.radius, delay, (endTick - hitTick) * STEP)
           if (look === 'meteor') this.attackFx.meteorDrop(x, z, delay, this.nearestEnemy('guardian', x, z))
+          if (look === 'crystal') this.attackFx.crystalZone(x, z, e.hazard.radius, delay)
+          if (look === 'light') this.attackFx.lightZone(x, z, e.hazard.radius, delay)
           break
         }
         case 'enemyCharge':
@@ -1629,6 +1684,8 @@ export class Game {
     this.setState('dead')
     // Con el estado ya en 'dead', perder el ratón no lo cambia a pausa.
     if (this.input.locked) document.exitPointerLock()
+    // La pantalla final es para todos: se cierra la pantalla dividida y se recupera la vista completa.
+    if (this.localViews.length) this.disposeLocalViews()
   }
 
   /** La cámara mira hacia donde mira el jugador (al empezar, al reiniciar o tras un teletransporte). */
@@ -1845,7 +1902,7 @@ export class Game {
     for (const view of this.localViews) {
       view.interpolate(alpha)
       view.placeCamera()
-      view.updateHud(this.sim, 'B')
+      view.updateHud(this.sim, bindingLabel(view.input.bindings.use))
       if (!view.slot.alive) view.state = 'dead'
       else if (view.state === 'dead') {
         view.state = 'playing'

@@ -99,6 +99,17 @@ const DROP_FADE = 5
 /** Los charcos de lava: cada cuánto sueltan una burbuja, una llama o una brasa mientras arden, y lo que tardan en enfriarse. */
 const POOL_EVERY = 0.05
 const POOL_COOL = 0.8
+/** Lo alto que sube la columna de calor que avisa de un charco, para verlo sin mirar al suelo. */
+const POOL_BEAM_HEIGHT = 7
+
+// El Coloso de Cristal: azul hielo con el centro blanco. Sus avisos son columnas de cristal y de luz que se ven de lejos.
+export const CRYSTAL = '#7ff0ff'
+const CRYSTAL_DEEP = '#2fb4ff'
+const CRYSTAL_WHITE = '#e8fbff'
+/** Lo alto que suben las columnas de aviso del Coloso (m). */
+const CRYSTAL_BEAM_HEIGHT = 9
+/** Cada cuánto le salen motas de cristal al Coloso vivo. */
+const CRYSTAL_MOTE_EVERY = 0.12
 
 const easeOut = (t: number) => 1 - (1 - t) ** 3
 
@@ -134,6 +145,18 @@ function arcGeometry(start: number, end: number, width: number, fade: 'both' | '
 function trailGeometry(radius: number) {
   const geometry = new THREE.CylinderGeometry(radius, radius * 0.08, 1, 8, 4, true).rotateX(Math.PI / 2).translate(0, 0, -0.5)
   return shade(geometry, (_x, _y, z) => Math.max(0, 1 + z) ** 1.6)
+}
+
+/** Una columna vertical de luz: base ancha en el suelo (y = 0) y punta estrecha arriba (y = 1), que se apaga subiendo. */
+function beamGeometry() {
+  const geometry = new THREE.CylinderGeometry(0.12, 1, 1, 12, 6, true).translate(0, 0.5, 0)
+  return shade(geometry, (_x, y) => 0.15 + (1 - y) ** 1.4)
+}
+
+/** Un pincho de cristal: base redonda en el suelo (y = 0), punta en y = 1 y más brillo cerca de la base. */
+function crystalSpikeGeometry() {
+  const geometry = new THREE.ConeGeometry(1, 1, 5).translate(0, 0.5, 0)
+  return shade(geometry, (_x, y) => 0.35 + 0.65 * (1 - y) ** 1.2)
 }
 
 /** Un brillo redondo en el plano XY (de cara a +z): blanco en el centro y que se apaga hacia el borde. Mira a la cámara. */
@@ -367,6 +390,11 @@ const KINDS = {
   meteorRock: { geometry: meteorRockGeometry(), color: WHITE, additive: false },
   fireTrail: { geometry: trailGeometry(0.75), color: MAGMA, additive: true },
   fireCore: { geometry: trailGeometry(0.28), color: HOT, additive: true },
+  /** El Coloso: estela de las esquirlas, columnas de aviso y pinchos que brotan del suelo. */
+  crystalTrail: { geometry: trailGeometry(0.24), color: CRYSTAL, additive: true },
+  crystalCore: { geometry: trailGeometry(0.08), color: CRYSTAL_WHITE, additive: true },
+  beam: { geometry: beamGeometry(), color: CRYSTAL, additive: true },
+  crystalSpike: { geometry: crystalSpikeGeometry(), color: CRYSTAL, additive: true },
 } as const
 type Kind = keyof typeof KINDS
 const CRACK_KINDS = ['crack0', 'crack1', 'crack2'] as const
@@ -407,6 +435,7 @@ interface FlightLook {
 const FLIGHTS: Partial<Record<ProjectileKind, FlightLook>> = {
   rock: { trail: 'trail', core: 'core', trailSeconds: 0.08, spacing: 1.5 },
   arrow: { trail: 'thinTrail', core: 'thinCore', trailSeconds: 0.06, spacing: 0.45, head: 0.6 },
+  shard: { trail: 'crystalTrail', core: 'crystalCore', trailSeconds: 0.05, spacing: 0.55, head: 0.45 },
 }
 
 /** Algo en el aire: sus piezas fijas (estela, punta), de dónde salió, dónde estaba y cuánto falta para la siguiente marca. */
@@ -459,7 +488,7 @@ interface FlameRing {
   toEmit: number
 }
 
-/** Un charco de lava: avisa `warn` segundos, arde `burn` y se enfría; `glow` es la luz del suelo. */
+/** Un charco de lava: avisa `warn` segundos, arde `burn` y se enfría; `glow` es la luz del suelo y `beam` el aviso vertical. */
 interface Pool {
   x: number
   y: number
@@ -469,6 +498,7 @@ interface Pool {
   warn: number
   burn: number
   glow: Piece
+  beam: Piece
   lit: boolean
   toEmit: number
 }
@@ -600,7 +630,9 @@ export class AttackFxView {
   private rings: FlameRing[] = []
   private pools: Pool[] = []
   private drops: Drop[] = []
-  /** Lo que le falta a cada Guardián para soltar la siguiente brasa del cuerpo (s). */
+  /** Efectos que se disparan más tarde (el golpe de una zona marcada). */
+  private timers: { left: number; fire: () => void }[] = []
+  /** Lo que le falta a cada Guardián o Coloso para soltar la siguiente brasa/mota del cuerpo (s). */
   private embers = new Map<number, number>()
   /** Cae un meteorito pequeño en (x, z): para que tiemble la pantalla. */
   onImpact?: (x: number, z: number) => void
@@ -927,16 +959,33 @@ export class AttackFxView {
   }
 
   /**
-   * Un charco de lava en (x, z), de `radius` metros: avisa `warn` segundos (el suelo humea y se agrieta), arde `burn`
-   * (burbujas, llamas y brasas) y se enfría dejando el suelo negro.
+   * Un charco de lava en (x, z), de `radius` metros: avisa `warn` segundos con una columna de calor y brasas que caen de
+   * lo alto (el suelo humea y se agrieta), arde `burn` (burbujas, llamas y brasas) y se enfría dejando el suelo negro.
    */
   lavaPool(x: number, z: number, radius: number, warn: number, burn: number) {
     const y = this.ground(x, z)
     const glow = this.take('groundGlow', Infinity, () => {})
     glow.mesh.position.set(x, y + 0.09, z)
     glow.material.opacity = 0
-    this.pools.push({ x, y, z, radius, age: 0, warn, burn, glow, lit: false, toEmit: 0 })
+    // El aviso que se ve desde arriba: una columna de calor sobre el punto marcado.
+    const beam = this.take('beam', Infinity, () => {})
+    beam.mesh.position.set(x, y, z)
+    beam.material.opacity = 0
+    this.pools.push({ x, y, z, radius, age: 0, warn, burn, glow, beam, lit: false, toEmit: 0 })
     this.cracks(x, y, z, 4, radius * 0.6, radius * 0.4, warn + burn + POOL_COOL, warn, 0.6)
+    // Brasas que bajan del cielo al punto marcado mientras avisa.
+    const rng = this.rng
+    this.emitters.push({
+      age: 0,
+      life: warn,
+      every: 0.07,
+      toEmit: 0,
+      emit: () => {
+        const a = rng() * Math.PI * 2
+        const r = radius * 0.75 * Math.sqrt(rng())
+        this.fallingEmber(x + Math.cos(a) * r, z + Math.sin(a) * r, y, POOL_BEAM_HEIGHT)
+      },
+    })
   }
 
   /**
@@ -960,6 +1009,240 @@ export class AttackFxView {
     const drop = { x, y: this.ground(x, z), z, dir, age: 0, fall: Math.max(0.05, fall), pieces: [rock, glow, hot, trail, core], toEmit: 0 }
     this.drops.push(drop)
     this.fall(drop, 0)
+  }
+
+  /**
+   * El Coloso (en x, z, mirando a `yaw`) prepara `attack`, que tarda `windup` segundos: el suelo se enciende en azul,
+   * le suben motas de cristal y se carga lo que va a soltar. Los pilares dejan ver su fila y el abanico, sus esquirlas.
+   */
+  colossusWindup(x: number, z: number, yaw: number, attack: SpecialId, windup: number) {
+    const y = this.ground(x, z)
+    const rng = this.rng
+    const fx = Math.sin(yaw)
+    const fz = Math.cos(yaw)
+    const heat = this.take(
+      'groundGlow',
+      windup + 0.25,
+      (p, t) => {
+        p.mesh.scale.setScalar(1.2 + 3 * easeOut(Math.min(1, t * 1.2)))
+        p.material.opacity = Math.min(1, t * 1.6) * (t > 0.8 ? (1 - t) / 0.2 : 1) * (0.45 + 0.15 * Math.sin(p.age * 26))
+      },
+      CRYSTAL_DEEP,
+    )
+    heat.mesh.position.set(x, y + 0.07, z)
+    this.emitters.push({
+      age: 0,
+      life: windup,
+      every: 0.04,
+      toEmit: 0,
+      emit: () => {
+        const a = rng() * Math.PI * 2
+        const r = 0.6 + rng() * 1.4
+        this.ember(x + Math.cos(a) * r, y + 0.2 + rng() * 1.4, z + Math.sin(a) * r, 1.4, 1, rng() < 0.5 ? CRYSTAL : CRYSTAL_WHITE)
+      },
+    })
+    switch (attack) {
+      case 'pulse':
+        // Pinchos que crecen a sus pies y la energía que se junta en el pecho.
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2 + rng() * 0.2
+          const r = 1.2 + rng() * 1.4
+          this.crystalSpike(x + Math.cos(a) * r, z + Math.sin(a) * r, 0.6 + rng() * 0.8, windup, 0.6)
+        }
+        this.charging(x, y + 1.8, z, windup, 1.6, CRYSTAL, CRYSTAL_WHITE)
+        break
+      case 'pillars':
+        // La fila que va a brotar, marcada en el suelo hacia delante.
+        for (let i = 0; i < 6; i++) this.mark(x + fx * (2 + i * 2.2), z + fz * (2 + i * 2.2), 0.9, windup, CRYSTAL)
+        this.charging(x + fx * 0.8, y + 1.7, z + fz * 0.8, windup, 1.4, CRYSTAL, CRYSTAL_WHITE)
+        break
+      case 'shardFan':
+        this.charging(x, y + 1.9, z, windup, 1.7, CRYSTAL, CRYSTAL_WHITE)
+        // Esquirlas que giran alrededor del pecho mientras carga.
+        for (let i = 0; i < 7; i++) {
+          const spin = (i / 7) * Math.PI * 2
+          const shard = this.take(
+            'glassShard',
+            windup,
+            (p, t, dt) => {
+              const a = spin + p.age * 2.4
+              p.mesh.position.set(x + Math.cos(a) * 1.25, y + 1.8 + Math.sin(a * 1.7) * 0.45, z + Math.sin(a) * 1.25)
+              p.mesh.rotation.y += 4 * dt
+              p.mesh.scale.setScalar(3 * (0.7 + 0.35 * Math.sin(p.age * 7 + spin)))
+              p.material.opacity = Math.min(1, t * 5) * (1 - t)
+            },
+            CRYSTAL_WHITE,
+          )
+          shard.mesh.position.set(x + Math.cos(spin) * 1.25, y + 1.8, z + Math.sin(spin) * 1.25)
+        }
+        break
+      case 'lightBeam': {
+        // La luz que reúne por encima del Coloso antes de caer sobre el jugador.
+        this.charging(x, y + 3.4, z, windup, 1.5, CRYSTAL_WHITE, CRYSTAL)
+        const beam = this.take(
+          'beam',
+          windup,
+          (p, t) => {
+            p.mesh.scale.set(0.4, 5 + 2 * Math.sin(p.age * 6), 0.4)
+            p.material.opacity = (0.12 + 0.1 * Math.sin(p.age * 10)) * Math.min(1, t * 3) * this.clear(p.mesh.position, 1.5, 3)
+          },
+          CRYSTAL_WHITE,
+        )
+        beam.mesh.position.set(x, y, z)
+        break
+      }
+    }
+  }
+
+  /**
+   * Una zona de cristal marcada por el Coloso en (x, z), de `radius` metros: una columna azul la señala desde arriba
+   * durante `delay` segundos y, al llegar el golpe, brotan pinchos y esquirlas.
+   */
+  crystalZone(x: number, z: number, radius: number, delay: number) {
+    const y = this.ground(x, z)
+    const width = Math.max(0.35, radius * 0.35)
+    const beam = this.take(
+      'beam',
+      delay + 0.15,
+      (p, t) => {
+        p.mesh.scale.set(width, CRYSTAL_BEAM_HEIGHT * (0.75 + 0.25 * Math.sin(p.age * 6)), width)
+        p.material.opacity = (0.28 + 0.14 * Math.sin(p.age * 22)) * (t > 0.86 ? (1 - t) / 0.14 : 1) * this.clear(p.mesh.position, 1.2, 2.5)
+      },
+      CRYSTAL,
+    )
+    beam.mesh.position.set(x, y, z)
+    this.mark(x, z, radius, delay, CRYSTAL)
+    this.later(delay, () => this.crystalBurst(x, z, radius))
+  }
+
+  /** El haz de luz del Coloso: una columna blanca marca el punto y, al caer, estalla en vertical. */
+  lightZone(x: number, z: number, radius: number, delay: number) {
+    const y = this.ground(x, z)
+    const width = Math.max(0.5, radius * 0.45)
+    const beam = this.take(
+      'beam',
+      delay + 0.15,
+      (p, t) => {
+        p.mesh.scale.set(width, CRYSTAL_BEAM_HEIGHT * 1.1, width)
+        p.material.opacity = (0.3 + 0.18 * Math.sin(p.age * 16)) * (t > 0.86 ? (1 - t) / 0.14 : 1) * this.clear(p.mesh.position, 1.2, 2.5)
+      },
+      CRYSTAL_WHITE,
+    )
+    beam.mesh.position.set(x, y, z)
+    this.mark(x, z, radius, delay, CRYSTAL_WHITE)
+    this.later(delay, () => this.lightBurst(x, z, radius))
+  }
+
+  /** El golpe de una zona de cristal: destello, aro, pinchos que brotan y esquirlas. */
+  private crystalBurst(x: number, z: number, radius: number) {
+    const y = this.ground(x, z)
+    const rng = this.rng
+    this.flash(x, y + 0.6, z, Math.max(1.2, radius * 1.1), 0.35, CRYSTAL)
+    this.flash(x, y + 0.5, z, Math.max(0.5, radius * 0.45), 0.22, CRYSTAL_WHITE)
+    const ring = this.take(
+      'groundRing',
+      0.5,
+      (p, t) => {
+        p.mesh.scale.setScalar(0.5 + radius * 2 * easeOut(t))
+        p.material.opacity = 1 - t
+      },
+      CRYSTAL,
+    )
+    ring.mesh.position.set(x, y + 0.08, z)
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + rng() * 0.3
+      const r = radius * (0.25 + rng() * 0.6)
+      this.crystalSpike(x + Math.cos(a) * r, z + Math.sin(a) * r, 1 + rng() * 1.8, 0.7, 0.5 + rng() * 0.5)
+    }
+    this.sparks(x, y + 0.5, z, 22, 6, CRYSTAL, SPARK_TIME)
+    this.sparks(x, y + 0.4, z, 10, 4, CRYSTAL_WHITE, SPARK_TIME)
+  }
+
+  /** El haz de luz al caer: un fogonazo, una columna vertical y un aro que se abre. */
+  private lightBurst(x: number, z: number, radius: number) {
+    const y = this.ground(x, z)
+    this.flash(x, y + 1, z, Math.max(2, radius * 1.8), 0.45, CRYSTAL_WHITE)
+    this.flash(x, y + 0.7, z, Math.max(1, radius * 0.8), 0.3, CRYSTAL)
+    const beam = this.take(
+      'beam',
+      0.45,
+      (p, t) => {
+        p.mesh.scale.set(radius * 0.9, 14 * (0.7 + 0.3 * easeOut(t)), radius * 0.9)
+        p.material.opacity = (1 - t) ** 1.5 * this.clear(p.mesh.position, 1.2, 2.5)
+      },
+      CRYSTAL_WHITE,
+    )
+    beam.mesh.position.set(x, y, z)
+    const ring = this.take(
+      'groundRing',
+      0.6,
+      (p, t) => {
+        p.mesh.scale.setScalar(0.6 + radius * 2.2 * easeOut(t))
+        p.material.opacity = 1 - t
+      },
+      CRYSTAL_WHITE,
+    )
+    ring.mesh.position.set(x, y + 0.08, z)
+    this.sparks(x, y + 0.7, z, 26, 7, CRYSTAL_WHITE, SPARK_TIME)
+  }
+
+  /** Un aro suave en el suelo que late durante `life` segundos, para marcar una zona antes del golpe. */
+  private mark(x: number, z: number, radius: number, life: number, color: string) {
+    const y = this.ground(x, z)
+    const piece = this.take(
+      'groundRing',
+      life,
+      (p, t) => {
+        p.mesh.scale.setScalar(radius)
+        p.material.opacity = (0.35 + 0.2 * Math.sin(p.age * 18)) * (t > 0.85 ? (1 - t) / 0.15 : 1)
+      },
+      color,
+    )
+    piece.mesh.position.set(x, y + 0.07, z)
+  }
+
+  /** Un pincho de cristal de `height` metros que brota del suelo en (x, z) y se apaga en `life` segundos. */
+  private crystalSpike(x: number, z: number, height: number, life: number, width: number) {
+    const y = this.ground(x, z)
+    const rng = this.rng
+    const piece = this.take(
+      'crystalSpike',
+      life,
+      (p, t) => {
+        const grow = easeOut(Math.min(1, t * 5))
+        p.mesh.scale.set(p.velocity.x * grow, p.size * grow * (1 - t * 0.15), p.velocity.x * grow)
+        p.material.opacity = (t < 0.15 ? t / 0.15 : (1 - t) ** 1.2) * this.clear(p.mesh.position, 0.6, 1.5)
+      },
+      CRYSTAL,
+    )
+    piece.size = height
+    piece.velocity.x = width
+    piece.spin.y = rng() * Math.PI * 2
+    piece.mesh.position.set(x, y, z)
+    piece.mesh.rotation.set((rng() - 0.5) * 0.25, piece.spin.y, (rng() - 0.5) * 0.25)
+    piece.mesh.scale.set(0.01, 0.01, 0.01)
+  }
+
+  /** Una brasa que cae desde `fromHeight` metros hasta (x, z) y se apaga al llegar. */
+  private fallingEmber(x: number, z: number, y: number, fromHeight: number) {
+    const rng = this.rng
+    const life = 0.45 + rng() * 0.25
+    const piece = this.take(
+      'ember',
+      life,
+      (p, t, dt) => {
+        p.mesh.position.y -= p.velocity.y * dt
+        p.mesh.position.x += Math.sin(p.age * 8 + p.spin.x) * 0.15 * dt
+        p.mesh.position.z += Math.cos(p.age * 7 + p.spin.x) * 0.15 * dt
+        p.mesh.scale.setScalar(p.size * (0.7 + 0.5 * t))
+        p.material.opacity = (t < 0.85 ? 1 : (1 - t) / 0.15) * this.clear(p.mesh.position, 0.5, 1.2)
+      },
+      rng() < 0.4 ? HOT : EMBER,
+    )
+    piece.velocity.y = fromHeight / life
+    piece.spin.x = rng() * 10
+    piece.size = 0.6 + rng() * 0.7
+    piece.mesh.position.set(x, y + fromHeight, z)
   }
 
   /** El Guardián se enfurece en (x, z): un estallido de fuego a su alrededor. Luego le salen más brasas (`update`). */
@@ -995,6 +1278,12 @@ export class AttackFxView {
   update(dt: number, projectiles: readonly Projectile[], alpha: number, enemies: readonly FxEnemy[] = [], camera?: THREE.Camera) {
     this.seen.clear()
     if (camera) this.eye.copy(camera.position)
+    for (const timer of [...this.timers]) {
+      timer.left -= dt
+      if (timer.left > 1e-9) continue
+      this.timers.splice(this.timers.indexOf(timer), 1)
+      timer.fire()
+    }
     for (const p of projectiles) {
       const look = FLIGHTS[p.kind]
       if (!look) continue
@@ -1064,7 +1353,17 @@ export class AttackFxView {
     this.rings.length = 0
     this.pools.length = 0
     this.drops.length = 0
+    this.timers.length = 0
     this.embers.clear()
+  }
+
+  /** Dispara `fire` dentro de `delay` segundos (el golpe de una zona que ya se ha marcado). */
+  private later(delay: number, fire: () => void) {
+    if (delay <= 1e-9) {
+      fire()
+      return
+    }
+    this.timers.push({ left: delay, fire })
   }
 
   /**
@@ -1082,6 +1381,9 @@ export class AttackFxView {
       spike.mesh.lookAt(ahead)
       spike.mesh.scale.set(1, 1, 0.01)
       this.ring(at, vel, 1.9, SPIKE_TIME * 1.4)
+    } else if (kind === 'shard') {
+      this.flash(at.x, at.y, at.z, 1.2, 0.2, CRYSTAL)
+      this.sparks(at.x, at.y, at.z, 5, 3, CRYSTAL_WHITE)
     } else {
       this.flash(at.x, at.y, at.z, 1.4, 0.2)
       this.sparks(at.x, at.y, at.z, 5, 3, GIANT_BLUE)
@@ -1115,6 +1417,7 @@ export class AttackFxView {
     while (along <= moved) {
       spot.copy(flight.last).lerp(at, along / moved)
       if (flight.kind === 'rock') this.ring(spot, vel, 0.85, RING_TIME)
+      else if (flight.kind === 'shard') this.sparks(spot.x, spot.y, spot.z, 1, 1.2, this.rng() < 0.4 ? CRYSTAL_WHITE : CRYSTAL, SPARK_TIME * 0.8)
       else this.sparks(spot.x, spot.y, spot.z, 1, 1.2, this.rng() < 0.4 ? WHITE : GIANT_BLUE, SPARK_TIME * 0.8)
       along += look.spacing
     }
@@ -1127,6 +1430,11 @@ export class AttackFxView {
     for (const piece of flight.pieces) this.give(piece)
     const { x, z } = flight.last
     const y = Math.max(this.ground(x, z), flight.last.y - 1)
+    if (flight.kind === 'shard') {
+      this.flash(x, flight.last.y, z, 1.2, 0.22, CRYSTAL)
+      this.sparks(x, flight.last.y, z, 8, 3.5, CRYSTAL_WHITE)
+      return
+    }
     if (flight.kind !== 'rock') {
       this.flash(x, flight.last.y, z, 1.5, 0.22)
       this.sparks(x, flight.last.y, z, 10, 4, GIANT_BLUE)
@@ -1281,11 +1589,12 @@ export class AttackFxView {
   /** Un charco de lava por frame: su luz, el estallido al prender y lo que suelta mientras avisa, arde y se enfría. */
   private burnPool(pool: Pool, dt: number) {
     pool.age += dt
-    const { x, y, z, radius, glow } = pool
+    const { x, y, z, radius, glow, beam } = pool
     const rng = this.rng
     const end = pool.warn + pool.burn
     if (pool.age >= end + POOL_COOL) {
       this.give(glow)
+      this.give(beam)
       this.pools.splice(this.pools.indexOf(pool), 1)
       return
     }
@@ -1293,7 +1602,13 @@ export class AttackFxView {
       const k = pool.age / pool.warn
       glow.mesh.scale.setScalar(radius * (0.6 + 0.4 * k))
       glow.material.opacity = (0.15 + 0.35 * k) * (0.7 + 0.3 * Math.sin(pool.age * 20))
+      // La columna se ve de pie, sin tener que mirar al suelo; se desvanece si la cámara la atraviesa.
+      const width = radius * 0.42
+      beam.mesh.scale.set(width, POOL_BEAM_HEIGHT * (0.55 + 0.45 * k), width)
+      beam.material.opacity = (0.2 + 0.16 * Math.sin(pool.age * 18)) * (0.5 + 0.5 * k) * this.clear(beam.mesh.position, 1.2, 2.5)
     } else if (pool.age < end) {
+      // Al prender, la columna se apaga de golpe.
+      beam.material.opacity = 0.4 * Math.max(0, 1 - (pool.age - pool.warn) / 0.22)
       glow.mesh.scale.setScalar(radius * 1.25)
       glow.material.opacity = 0.8 + 0.12 * Math.sin(pool.age * 9) + 0.08 * Math.sin(pool.age * 23)
     } else {
@@ -1418,13 +1733,16 @@ export class AttackFxView {
     this.onImpact?.(x, z)
   }
 
-  /** Brasas que le suben del cuerpo a cada Guardián vivo, muchas más enfurecido. */
+  /** Brasas del Guardián (muchas más enfurecido) y motas de cristal del Coloso, siempre en el cuerpo de cada uno. */
   private bodyEmbers(enemies: readonly FxEnemy[], alpha: number, dt: number) {
     const rng = this.rng
     for (const e of enemies) {
-      if (e.type !== 'guardian' || e.alive === false) continue
-      const angry = e.hp !== undefined && e.maxHp !== undefined && furious({ type: e.type, hp: e.hp, maxHp: e.maxHp })
-      const every = angry ? FURY_EMBER_EVERY : BODY_EMBER_EVERY
+      if (e.type !== 'guardian' && e.type !== 'colossus') continue
+      if (e.alive === false) continue
+      const guardian = e.type === 'guardian'
+      const angry = guardian && e.hp !== undefined && e.maxHp !== undefined && furious({ type: e.type, hp: e.hp, maxHp: e.maxHp })
+      const every = guardian ? (angry ? FURY_EMBER_EVERY : BODY_EMBER_EVERY) : CRYSTAL_MOTE_EVERY
+      const height = guardian ? GUARDIAN_HEIGHT : 4.4
       const x = e.prev.x + (e.pos.x - e.prev.x) * alpha
       const z = e.prev.z + (e.pos.z - e.prev.z) * alpha
       const y = this.ground(x, z)
@@ -1433,19 +1751,25 @@ export class AttackFxView {
         left += every
         const a = rng() * Math.PI * 2
         const r = 0.3 + rng() * 0.6
-        this.ember(x + Math.cos(a) * r, y + 0.6 + rng() * GUARDIAN_HEIGHT * 0.85, z + Math.sin(a) * r, 1.2 + rng(), 1.2)
-        // Enfurecido arde: llamitas a los pies y humo.
-        if (angry && rng() < 0.18) this.flame(x + Math.cos(a) * (r + 0.4), y, z + Math.sin(a) * (r + 0.4), 0.7 + rng() * 0.6, 0.45, 0.8)
-        if (angry && rng() < 0.08) this.smoke(x, y + GUARDIAN_HEIGHT * 0.7, z, 1, 0.6, 2, 1.6, 0.9, 0.4)
+        if (guardian) {
+          this.ember(x + Math.cos(a) * r, y + 0.6 + rng() * height * 0.85, z + Math.sin(a) * r, 1.2 + rng(), 1.2)
+          // Enfurecido arde: llamitas a los pies y humo.
+          if (angry && rng() < 0.18) this.flame(x + Math.cos(a) * (r + 0.4), y, z + Math.sin(a) * (r + 0.4), 0.7 + rng() * 0.6, 0.45, 0.8)
+          if (angry && rng() < 0.08) this.smoke(x, y + height * 0.7, z, 1, 0.6, 2, 1.6, 0.9, 0.4)
+        } else {
+          // El Coloso destella: motas azules que suben despacio y se apagan.
+          this.ember(x + Math.cos(a) * r, y + 0.5 + rng() * height * 0.85, z + Math.sin(a) * r, 0.9 + rng() * 0.7, 1.4, rng() < 0.5 ? CRYSTAL : CRYSTAL_WHITE)
+        }
       }
       this.embers.set(e.id, left)
     }
-    for (const id of this.embers.keys()) if (!enemies.some((e) => e.id === id && e.type === 'guardian' && e.alive !== false)) this.embers.delete(id)
+    for (const id of this.embers.keys())
+      if (!enemies.some((e) => e.id === id && (e.type === 'guardian' || e.type === 'colossus') && e.alive !== false)) this.embers.delete(id)
   }
 
   /** Luz que crece donde un ataque se prepara durante `life` segundos: naranja por fuera y blanca por dentro. */
-  private charging(x: number, y: number, z: number, life: number, size: number) {
-    for (const [color, k] of [[MAGMA, 1], [HOT, 0.45]] as const) {
+  private charging(x: number, y: number, z: number, life: number, size: number, color: string = MAGMA, core: string = HOT) {
+    for (const [tint, k] of [[color, 1], [core, 0.45]] as const) {
       const piece = this.take(
         'glow',
         life + 0.1,
@@ -1453,7 +1777,7 @@ export class AttackFxView {
           p.mesh.scale.setScalar(p.size * (0.3 + 0.7 * easeOut(t)) * (1 + 0.08 * Math.sin(p.age * 40)))
           p.material.opacity = Math.min(1, t * 3)
         },
-        color,
+        tint,
       )
       piece.size = size * k
       piece.mesh.position.set(x, y, z)

@@ -149,6 +149,49 @@ describe('AttackFxView', () => {
     expect(view.live + ring.live).toBe(0)
   })
 
+  it('el Coloso avisa con cristales, sus zonas marcan desde arriba y estallan al llegar', () => {
+    const view = new AttackFxView(mulberry32(1))
+    view.colossusWindup(0, 0, 0, 'pulse', 0.7)
+    expect(view.live).toBeGreaterThan(8)
+    play(view, 2)
+    expect(view.live).toBe(0)
+
+    const zone = new AttackFxView(mulberry32(1))
+    zone.crystalZone(3, 3, 1.3, 0.9)
+    const warning = zone.live
+    expect(warning).toBeGreaterThan(0)
+    play(zone, 0.5)
+    // La columna y el aro siguen ahí mientras se acerca el golpe.
+    expect(zone.live).toBeGreaterThan(0)
+    play(zone, 2)
+    expect(zone.live).toBe(0)
+  })
+
+  it('el haz de luz del Coloso también marca desde arriba y estalla sin dejar nada', () => {
+    const view = new AttackFxView(mulberry32(1))
+    view.lightZone(1, 2, 2.2, 0.5)
+    expect(view.live).toBeGreaterThan(0)
+    play(view, 0.3)
+    expect(view.live).toBeGreaterThan(0)
+    play(view, 2)
+    expect(view.live).toBe(0)
+  })
+
+  it('las esquirlas del Coloso llevan estela de cristal y desaparecen al caer', () => {
+    const projectiles = new Projectiles()
+    const view = new AttackFxView(mulberry32(1))
+    const p = projectiles.launch(0, 'shard', { x: 0, y: 30, z: 0 }, { x: 16, y: 0, z: 0 }, 1)
+    view.update(0.016, projectiles.list, 1)
+    expect(view.live).toBeGreaterThan(0)
+    for (let tick = 1; tick <= 10; tick++) {
+      projectiles.step(tick, [])
+      view.update(STEP, projectiles.list, 1)
+    }
+    projectiles.remove(p.id)
+    play(view, 2, projectiles)
+    expect(view.live).toBe(0)
+  })
+
   it('el tajo de lava: arco, llamas, grietas, humo y el suelo quemado; se recoge todo al acabar', () => {
     const view = new AttackFxView(mulberry32(1))
     view.lavaSlash(0, 0, { x: -2, z: 0 })
