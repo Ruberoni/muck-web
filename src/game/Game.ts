@@ -293,7 +293,8 @@ export class Game {
     this.renderer = new THREE.WebGLRenderer({ antialias: devAntialias(this.settings.antialias) })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.setSize(window.innerWidth, window.innerHeight)
-    this.renderer.shadowMap.enabled = true
+    // Ajuste guardado: el mapa de sombras nace con el valor que dejó el jugador (se cambia en caliente con `setShadowsEnabled`).
+    this.renderer.shadowMap.enabled = this.settings.shadows
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     // Se borra a mano en render(): la mano se dibuja encima del mundo sin borrar el color.
     this.renderer.autoClear = false
@@ -326,6 +327,7 @@ export class Game {
     )
     this.structureView = new StructureView(scene)
     scene.add(this.enemyView.group, this.pickupView.group, this.projectileView.group, this.meteorView.group, this.smokeView.group, this.hazardView.group, this.attackFx.group, this.fishView.group, this.remotePlayers.group, this.menuStage.group)
+    this.enemyView.setShadowsEnabled(this.settings.shadows)
     this.lookFromPlayer()
 
     this.hud = new Hud(container)
@@ -582,13 +584,12 @@ export class Game {
     this.useKey = bindingLabel((this.primaryGamepad?.bindings ?? this.settings.bindings).use)
     this.snapPlayer = true
     this.acc = 0
-    // 3–4 vistas van con calidad de rendimiento: sin sombras y con el LOD de props más cerca. 2 mantiene todo.
+    // 3–4 vistas van con calidad de rendimiento: LOD y distancia de dibujado más cortos. Sombras y vegetación
+    // siguen sus ajustes (también aquí): encendidas en una iGPU pueden bajar los FPS.
     const low = count >= 3
-    this.renderer.shadowMap.enabled = !low
-    this.enemyView.setShadowsEnabled(!low)
     this.propView.lodDistance = low ? 25 : LOD_DISTANCE
     this.propView.cullDistance = low ? 200 : CULL_DISTANCE
-    if (this.decor) this.decor.group.visible = !low
+    this.applyVisualQuality()
     // 4 vistas a 1080p nativo no caben en una iGPU: se baja un poco la resolución interna (el HUD sigue nítido).
     const scale = count >= 4 ? 0.85 : count === 3 ? 0.9 : 1
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * scale)
@@ -666,11 +667,10 @@ export class Game {
     this.localRects = []
     this.hud.setViewport(null)
     this.hud.setName(null)
-    this.renderer.shadowMap.enabled = true
-    this.enemyView.setShadowsEnabled(true)
     this.propView.lodDistance = LOD_DISTANCE
     this.propView.cullDistance = CULL_DISTANCE
-    if (this.decor) this.decor.group.visible = true
+    // Cerrar la pantalla dividida no toca los ajustes: sombras y vegetación siguen como los dejó el jugador.
+    this.applyVisualQuality()
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.disposeBlur()
     this.camera.aspect = window.innerWidth / window.innerHeight
@@ -729,9 +729,35 @@ export class Game {
     this.camera.fov = this.settings.fov
     this.camera.updateProjectionMatrix()
     this.hud.minimap.setViewRadius(this.settings.mapRadius)
+    this.applyVisualQuality()
     // Mover un deslizador es un gesto del usuario: basta para poder sonar.
     this.sound.unlock()
     this.sound.setVolume(this.settings.volume)
+  }
+
+  /** Aplica sombras y vegetación al momento. La decoración puede no haber terminado de cargar aún. */
+  private applyVisualQuality() {
+    this.setShadowsEnabled(this.settings.shadows)
+    if (this.decor) this.decor.group.visible = this.settings.decor
+  }
+
+  /**
+   * Enciende o apaga el mapa de sombras. Three no recompila los materiales al cambiar `shadowMap.enabled`: sin pedir
+   * `needsUpdate`, los que ya estaban en pantalla conservan el shader anterior (sombras congeladas al apagarlas, o
+   * ninguna al volver a encenderlas).
+   */
+  private setShadowsEnabled(on: boolean) {
+    if (this.renderer.shadowMap.enabled === on) return
+    this.renderer.shadowMap.enabled = on
+    this.enemyView.setShadowsEnabled(on)
+    // Un material compartido por varias mallas se marca una sola vez.
+    const materials = new Set<THREE.Material>()
+    this.scene.traverse((object) => {
+      const material = (object as THREE.Mesh).material
+      if (!material) return
+      for (const one of Array.isArray(material) ? material : [material]) materials.add(one)
+    })
+    for (const material of materials) material.needsUpdate = true
   }
 
   /**
@@ -1654,8 +1680,8 @@ export class Game {
         this.decor.dispose()
       }
       this.decor = new DecorView(this.nature, this.sim.world.placements, this.sim.island)
-      // En 3–4 vistas la decoración (césped, flores, setas) se apaga: es lo que más rellena y menos se nota en una vista pequeña.
-      this.decor.group.visible = this.localViews.length < 2
+      // El ajuste de vegetación decide si se ve; `applyVisualQuality` lo mantiene al día.
+      this.decor.group.visible = this.settings.decor
       this.scene.add(this.decor.group)
     }
     return view
@@ -1756,14 +1782,16 @@ export class Game {
     this.meteorView.update(dt, sim.worldEvents.meteor, net ? net.client.renderTick() : sim.tick)
     this.fishView.update(dt, sim.fishes.list, (id) => (id === slot.id ? this.renderPos : (net?.client.shownPlayers.find((p) => p.id === id)?.pose ?? null)))
     this.propView.update(dt)
-    this.propView.updateLod(
+    // El LOD y la decoración miran a todos los jugadores locales (o a la cámara, en solitario); el prototipo de
+    // pantalla dividida usa sus cámaras de prueba.
+    const lookPoints =
       this.localViews.length
         ? this.localViewPoints()
         : this.splitPreview && this.splitPreview > 1
           ? this.splitOrigins(this.splitPreview)
-          : this.camera.position,
-    )
-    if (this.decor?.group.visible) this.decor.update(this.camera.position, time / 1000)
+          : this.camera.position
+    this.propView.updateLod(lookPoints)
+    if (this.decor?.group.visible) this.decor.update(lookPoints, time / 1000)
     this.remotePlayers.update(
       dt,
       net ? net.client.shownPlayers : this.localViews.length ? this.localShownPlayers() : [],
@@ -1774,9 +1802,21 @@ export class Game {
     this.water.position.y = WATER_LEVEL + Math.sin(time * 0.0008) * 0.08
 
     // Las sombras se centran por delante del jugador según el yaw (no depende del pitch); en el menú, en el personaje.
+    // En pantalla dividida, en el centro del grupo: un solo mapa (±60 m de lado) no cubre a todos si se separan.
     const stage = staged ? this.menuStage.center : null
     if (stage) this.shadowCenter.set(stage.x, stage.y, stage.z)
-    else
+    else if (this.localViews.length) {
+      let x = this.renderPos.x
+      let y = this.renderPos.y
+      let z = this.renderPos.z
+      for (const view of this.localViews) {
+        x += view.renderPos.x
+        y += view.renderPos.y
+        z += view.renderPos.z
+      }
+      const n = this.localViews.length + 1
+      this.shadowCenter.set(x / n, y / n, z / n)
+    } else
       this.shadowCenter.set(
         this.renderPos.x - Math.sin(look.yaw) * SHADOW_LOOK_AHEAD,
         this.renderPos.y,

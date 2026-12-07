@@ -41,6 +41,12 @@ export function installSplitPreview(game: Game, debug: DebugApi) {
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
+/** Sombras por el mismo camino que el ajuste del jugador (incluido su recompilado), para que la medida sea la real. */
+function setShadows(game: Game, on: boolean) {
+  game.settings.shadows = on
+  game.applySettings()
+}
+
 /**
  * Noche y 12 trasgos alrededor, con el reloj congelado para que la medida sea estable. En `playing` la espera ya
  * dibuja los mobs: sus esqueletos y shaders se compilan antes de medir.
@@ -151,10 +157,7 @@ async function runBench(game: Game, debug: DebugApi, params: URLSearchParams) {
   const players = requested.length ? [...new Set(requested)].sort((a, b) => a - b) : [1, 2, 3, 4]
   forceResolution(game, params.get('res'))
   game.splitShadowOnce = params.get('shadow') !== 'all'
-  if (params.get('shadows') === '0') {
-    game.renderer.shadowMap.enabled = false
-    game.enemyView.setShadowsEnabled(false)
-  }
+  if (params.get('shadows') === '0') setShadows(game, false)
   const lod = Number(params.get('lod') ?? 0)
   if (Number.isFinite(lod) && lod > 0) game.propView.lodDistance = lod
   // Peor caso: noche y una docena de trasgos alrededor.
@@ -224,6 +227,7 @@ interface ProbeRow {
  */
 async function runProbe(game: Game, debug: DebugApi, params: URLSearchParams) {
   const count = Math.max(1, Math.round(Number(params.get('frames') ?? 30)))
+  const shadows = game.settings.shadows
   forceResolution(game, params.get('res'))
   if (!game.net) await prepareStress(game, debug)
   const deadline = performance.now() + 15_000
@@ -278,25 +282,17 @@ async function runProbe(game: Game, debug: DebugApi, params: URLSearchParams) {
     },
     {
       name: 'sin sombras',
-      apply: () => {
-        game.renderer.shadowMap.enabled = false
-        game.enemyView.setShadowsEnabled(false)
-      },
-      reset: () => {
-        game.renderer.shadowMap.enabled = true
-        game.enemyView.setShadowsEnabled(true)
-      },
+      apply: () => setShadows(game, false),
+      reset: () => setShadows(game, true),
     },
     {
       name: 'sin sombras + LOD 35',
       apply: () => {
-        game.renderer.shadowMap.enabled = false
-        game.enemyView.setShadowsEnabled(false)
+        setShadows(game, false)
         game.propView.lodDistance = 35
       },
       reset: () => {
-        game.renderer.shadowMap.enabled = true
-        game.enemyView.setShadowsEnabled(true)
+        setShadows(game, true)
         game.propView.lodDistance = LOD_DISTANCE
       },
     },
@@ -346,7 +342,7 @@ async function runProbe(game: Game, debug: DebugApi, params: URLSearchParams) {
   } finally {
     game.enemyView.animationPaused = false
     game.enemyView.group.visible = true
-    game.renderer.shadowMap.enabled = true
+    setShadows(game, shadows)
     game.propView.group.visible = true
     game.manualClock = false
   }
