@@ -6,6 +6,7 @@ import { createSettingsPanel } from '../settings'
 import { allFailed, loadFraction } from '../../game/loadTracker'
 import { controlGroups } from './controls'
 import { countdownNumber } from './countdown'
+import { assignLocalPads } from './localPads'
 import { pickTip } from './tips'
 import type { MenuScreens, ScreenView } from './MenuScreens'
 
@@ -173,20 +174,13 @@ const connectedPadList = () =>
   (navigator.getGamepads?.() ?? []).flatMap((pad, index) => (pad?.connected ? [{ index, id: pad.id }] : []))
 
 /** Reparte los mandos libres entre los jugadores que no tengan uno; no duplica índices. */
-function assignLocalPads() {
-  const pads = connectedPadList().map((pad) => pad.index)
-  if (localPrimaryAuto) localDevices[0] = pads.length >= localPlayers ? pads[0]! : null
-  else if (localDevices[0] !== null && !pads.includes(localDevices[0])) localDevices[0] = null
-  for (let i = 1; i < 4; i++) if (localDevices[i] !== null && !pads.includes(localDevices[i]!)) localDevices[i] = null
-  const used = new Set(localDevices.filter((value): value is number => value !== null))
-  for (let i = 1; i < localPlayers; i++) {
-    if (localDevices[i] !== null) continue
-    const free = pads.find((index) => !used.has(index))
-    if (free !== undefined) {
-      localDevices[i] = free
-      used.add(free)
-    }
-  }
+function refreshLocalPads() {
+  localDevices = assignLocalPads(
+    localDevices,
+    connectedPadList().map((pad) => pad.index),
+    localPlayers,
+    localPrimaryAuto,
+  )
 }
 
 /** Lo que impide empezar: mandos sin asignar, repetidos, desconectados o jugadores sin "Listo". */
@@ -224,7 +218,7 @@ export function installCoreScreens(menu: MenuScreens) {
 
   menu.register('local', (menu) => {
     // Al entrar, reparte los mandos libres entre los jugadores que no tengan uno.
-    assignLocalPads()
+    refreshLocalPads()
     const root = panel()
     backButton(root, menu)
     make('h1', 'menu-title', root).textContent = 'Sala local'
@@ -236,7 +230,7 @@ export function installCoreScreens(menu: MenuScreens) {
       const b = button(counts, `${count} jugadores`, 'small', () => {
         localPlayers = count
         for (let i = 0; i < count; i++) localReady[i] = true
-        assignLocalPads()
+        refreshLocalPads()
         render()
       })
       b.dataset.localCount = String(count)
@@ -249,7 +243,7 @@ export function installCoreScreens(menu: MenuScreens) {
     const hint = make('p', 'menu-status', root)
     const devicesRow = make('div', 'menu-row', root)
     button(devicesRow, 'Actualizar mandos', 'small', () => {
-      assignLocalPads()
+      refreshLocalPads()
       render()
     })
     button(devicesRow, 'Controles de mando', 'small', () => {
@@ -323,7 +317,7 @@ export function installCoreScreens(menu: MenuScreens) {
           for (let other = 0; other < localPlayers; other++) {
             if (other !== i && localDevices[other] === localDevices[i]) localDevices[other] = null
           }
-          assignLocalPads()
+          refreshLocalPads()
           render()
         })
 
@@ -356,7 +350,7 @@ export function installCoreScreens(menu: MenuScreens) {
     render()
     // Mientras la sala local está abierta, detectar mandos conectados/desconectados.
     const onPads = () => {
-      assignLocalPads()
+      refreshLocalPads()
       render()
     }
     window.addEventListener('gamepadconnected', onPads)
