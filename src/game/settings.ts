@@ -18,6 +18,14 @@ export interface Settings {
    * aplica al recargar la página.
    */
   antialias: boolean
+  /** Sombras dinámicas del mundo y de los enemigos; también en la pantalla dividida de 3–4 jugadores. */
+  shadows: boolean
+  /**
+   * Vegetación decorativa (césped, flores, setas, cubierta morada y guijarros). Nunca oculta los props de juego
+   * (árboles, arbustos, hierbas, rocas o menas), que tienen colisión o interacción. Se aplica en todos los modos,
+   * también con 3–4 jugadores.
+   */
+  decor: boolean
   /** Teclas de cada acción del núcleo; se reasignan desde el panel de ajustes (`bindings.ts`). */
   bindings: Bindings
   /** Botones de cada acción en el mando, uno por jugador local (P1–P4). */
@@ -29,7 +37,7 @@ export const NUMERIC_SETTINGS = ['sensitivity', 'fov', 'volume', 'mapRadius'] as
 export type NumericSetting = (typeof NUMERIC_SETTINGS)[number]
 
 /** Los ajustes de interruptor. */
-export const BOOLEAN_SETTINGS = ['antialias'] as const satisfies readonly (keyof Settings)[]
+export const BOOLEAN_SETTINGS = ['antialias', 'shadows', 'decor'] as const satisfies readonly (keyof Settings)[]
 export type BooleanSetting = (typeof BOOLEAN_SETTINGS)[number]
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = {
@@ -38,6 +46,8 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   volume: 0.7,
   mapRadius: 75,
   antialias: true,
+  shadows: true,
+  decor: true,
   bindings: { ...DEFAULT_BINDINGS },
   padBindings: Array.from({ length: PAD_CONFIGS }, () => ({ ...DEFAULT_PAD_BINDINGS })),
 }

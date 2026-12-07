@@ -55,6 +55,12 @@ describe('ajustes', () => {
     expect(sanitizeSettings({ antialias: null }).antialias).toBe(DEFAULT_SETTINGS.antialias)
   })
 
+  it('sombras y vegetación decorativa también son interruptores', () => {
+    expect(sanitizeSettings({ shadows: false, decor: false })).toMatchObject({ shadows: false, decor: false })
+    expect(sanitizeSettings({})).toMatchObject({ shadows: true, decor: true })
+    expect(sanitizeSettings({ shadows: 'no', decor: 0 })).toMatchObject({ shadows: true, decor: true })
+  })
+
   it('recorta valores fuera de rango y descarta los que no son números', () => {
     const s = sanitizeSettings({ sensitivity: 99, fov: 'mucho', volume: -1 })
     expect(s.sensitivity).toBe(SETTING_RANGES.sensitivity.max)

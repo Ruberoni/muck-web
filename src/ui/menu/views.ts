@@ -678,6 +678,8 @@ export function installCoreScreens(menu: MenuScreens) {
       () => game.applySettings(),
       (settings, key) => {
         saveSettings(settings)
+        // Los interruptores de gráficos se aplican al momento; el suavizado espera a recargar.
+        if (key === 'shadows' || key === 'decor') game.applySettings()
         if (key === 'volume') game.sound.play('pickup')
         if (key === 'bindings') game.applyBindings()
       },

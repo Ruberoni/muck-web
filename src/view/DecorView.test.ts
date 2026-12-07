@@ -52,6 +52,17 @@ describe('decoración', () => {
     expect(view.drawn).toBe(near(0, 0))
     view.update({ x: 40, z: 0 })
     expect(view.drawn).toBe(near(40, 0))
+    // Con varias cámaras se dibuja lo que ve cualquiera de ellas, sin duplicar lo que está cerca de dos.
+    const union = (points: { x: number; z: number }[]) =>
+      layers.reduce(
+        (sum, byModel, d) =>
+          sum + byModel.flat().filter((i) => points.some((p) => Math.hypot(i.x - p.x, i.z - p.z) <= decorRadius(d))).length,
+        0,
+      )
+    const players = [{ x: 0, z: 0 }, { x: 40, z: 0 }]
+    view.update(players)
+    expect(view.drawn).toBe(union(players))
+    expect(view.drawn).toBeGreaterThan(near(40, 0))
     view.dispose()
   })
 })

@@ -1,5 +1,5 @@
 import { ACTION_LABELS, BINDABLE_ACTIONS, bindingLabel, CLICK, DEFAULT_BINDINGS, rebind, RIGHT_CLICK, type BindableAction } from '../game/bindings'
-import { SETTING_RANGES, type NumericSetting, type Settings } from '../game/settings'
+import { SETTING_RANGES, type BooleanSetting, type NumericSetting, type Settings } from '../game/settings'
 
 type Row = { key: NumericSetting; label: string; format: (v: number) => string }
 
@@ -15,8 +15,10 @@ const SECTIONS: { title: string; rows: Row[] }[] = [
 ]
 
 /** Interruptores, en su sección. `note` aclara lo que no se ve al momento. */
-const TOGGLES: { key: 'antialias'; label: string; note: string }[] = [
+const TOGGLES: { key: BooleanSetting; label: string; note: string }[] = [
   { key: 'antialias', label: 'Suavizado (MSAA)', note: 'se aplica al recargar' },
+  { key: 'shadows', label: 'Sombras dinámicas', note: 'en 3 o 4 jugadores puede bajar los FPS' },
+  { key: 'decor', label: 'Decoración del suelo', note: 'no oculta árboles ni minerales; puede bajar los FPS con 3–4' },
 ]
 
 /** Lo que piden las licencias de los modelos (el LICENSE.txt de cada carpeta de public/models). */

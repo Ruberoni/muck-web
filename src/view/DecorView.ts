@@ -172,7 +172,7 @@ export class DecorView {
   private wind = { value: 0 }
   private material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true })
   private windMaterials = new Map<number, THREE.MeshStandardMaterial>()
-  private from: { x: number; z: number } | null = null
+  private from: { x: number; z: number }[] | null = null
 
   constructor(models: NatureModels, placements: readonly PropPlacement[], island: Island = DEFAULT_ISLAND) {
     scatterDecor(placements, island).forEach((byModel, d) => {
@@ -202,15 +202,31 @@ export class DecorView {
     return material
   }
 
-  /** Por frame: lo que queda cerca de `camera`, si se ha movido algo desde la última vez. `time` va en segundos. */
-  update(camera: { x: number; z: number }, time = 0) {
+  /**
+   * Por frame: lo que queda cerca de `camera` (o de cualquiera de las cámaras, en pantalla dividida), si alguna se
+   * ha movido desde la última vez. `time` va en segundos.
+   */
+  update(camera: { x: number; z: number } | readonly { x: number; z: number }[], time = 0) {
     this.wind.value = time
-    if (this.from && Math.hypot(camera.x - this.from.x, camera.z - this.from.z) < DECOR_STEP) return
-    this.from = { x: camera.x, z: camera.z }
+    const points = Array.isArray(camera) ? camera : [camera]
+    if (
+      this.from &&
+      this.from.length === points.length &&
+      points.every((p, i) => Math.hypot(p.x - this.from![i]!.x, p.z - this.from![i]!.z) < DECOR_STEP)
+    )
+      return
+    this.from = points.map((p) => ({ x: p.x, z: p.z }))
     for (const { mesh, items, radius } of this.meshes) {
       let n = 0
       for (const item of items) {
-        if (Math.hypot(item.x - camera.x, item.z - camera.z) > radius) continue
+        let near = false
+        for (const point of points) {
+          if (Math.hypot(item.x - point.x, item.z - point.z) <= radius) {
+            near = true
+            break
+          }
+        }
+        if (!near) continue
         mesh.setMatrixAt(n, item.matrix)
         n++
       }
